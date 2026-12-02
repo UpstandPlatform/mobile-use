@@ -176,13 +176,15 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 var (
-	rotationMatch = regexp.MustCompile(`(?i)(?:SurfaceOrientation:\s*|mCurrentOrientation=|mRotation=ROTATION_)([0-9]+)`)
-	displayMatch  = regexp.MustCompile(`(?:Physical|Override) size:\s*(\d+)x(\d+)`)
-	focusMatch    = regexp.MustCompile(`mCurrentFocus=.*?\s([a-zA-Z][a-zA-Z0-9_.]+)/[^\s}]+`)
-	lockMatch     = regexp.MustCompile(`(?i)\b(?:showingAndNotOccluded|mShowingLockscreen|mShowingDream|isStatusBarKeyguard|mKeyguardShowing|isKeyguardShowing|isKeyguardShowingAndNotOccluded)\s*=\s*true\b`)
-	boundsMatch   = regexp.MustCompile(`^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$`)
-	packageMatch  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$`)
-	activityMatch = regexp.MustCompile(`^[A-Za-z_.$][A-Za-z0-9_.$]+$`)
+	rotationMatch   = regexp.MustCompile(`(?i)(?:SurfaceOrientation:\s*|mCurrentOrientation=|mRotation=ROTATION_)([0-9]+)`)
+	displayMatch    = regexp.MustCompile(`(?:Physical|Override) size:\s*(\d+)x(\d+)`)
+	focusMatch      = regexp.MustCompile(`mCurrentFocus=[^\n]*?\s([a-zA-Z][a-zA-Z0-9_.]+)/[^\s}]+`)
+	popupFocusMatch = regexp.MustCompile(`mCurrentFocus=Window\{[^\n}]*\sPopupWindow:[^\s}]+\}`)
+	focusedAppMatch = regexp.MustCompile(`mFocusedApp=ActivityRecord\{[^\n}]*?\s([a-zA-Z][a-zA-Z0-9_.]+)/[^\s}]+`)
+	lockMatch       = regexp.MustCompile(`(?i)\b(?:showingAndNotOccluded|mShowingLockscreen|mShowingDream|isStatusBarKeyguard|mKeyguardShowing|isKeyguardShowing|isKeyguardShowingAndNotOccluded)\s*=\s*true\b`)
+	boundsMatch     = regexp.MustCompile(`^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$`)
+	packageMatch    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$`)
+	activityMatch   = regexp.MustCompile(`^[A-Za-z_.$][A-Za-z0-9_.$]+$`)
 )
 
 func (a *androidDevice) Display(ctx context.Context) (Display, error) {
@@ -190,6 +192,10 @@ func (a *androidDevice) Display(ctx context.Context) (Display, error) {
 	if err != nil {
 		return Display{}, err
 	}
+	return androidDisplay(data)
+}
+
+func androidDisplay(data string) (Display, error) {
 	dimensions := displayMatch.FindAllStringSubmatch(data, -1)
 	if len(dimensions) == 0 {
 		return Display{}, wire.ErrUnsupported
@@ -207,6 +213,12 @@ func (a *androidDevice) Display(ctx context.Context) (Display, error) {
 	app := ""
 	if value := focusMatch.FindStringSubmatch(data); len(value) == 2 {
 		app = value[1]
+	} else if popupFocusMatch.MatchString(data) {
+		// Android names some application popups without a package. The
+		// focused activity still identifies the app behind the subwindow.
+		if value := focusedAppMatch.FindStringSubmatch(data); len(value) == 2 {
+			app = value[1]
+		}
 	}
 	locked := lockMatch.MatchString(data) || strings.Contains(data, "mCurrentFocus=Window{") && strings.Contains(strings.SplitN(strings.SplitN(data, "mCurrentFocus=Window{", 2)[1], "\n", 2)[0], "NotificationShade")
 	if app == "" && !locked {

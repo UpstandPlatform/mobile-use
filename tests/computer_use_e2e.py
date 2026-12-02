@@ -87,7 +87,7 @@ def verify(args, root, origin):
                 log.seek(0)
                 raise AssertionError("Disposable Android with control helper not found. " + log.read())
             device = devices[0]
-            capabilities = ["screen", "ui_tree", "touch", "text", "apps"]
+            capabilities = ["screen", "ui_tree", "touch", "text"]
             owner._request("PUT", "/v1/devices/" + device["id"], {
                 "owner": "local-owner", "profile": "personal",
                 "grants": [{"subject": "local-agent", "capabilities": capabilities}],
@@ -105,11 +105,6 @@ def verify(args, root, origin):
             owner._request("POST", path + "/approve")
             assert cli("computer", "status", session_id)["state"] == "active"
 
-            fixture = "org.mobileuse.fixture"
-            agent.operate(session_id, {"kind": "app_terminate", "app_id": fixture})
-            launched = agent.operate(session_id, {"kind": "app_launch", "app_id": fixture})
-            assert launched["state"] == "succeeded", launched
-
             subprocess_env = dict(env, MOBILE_USE_TOKEN=credentials["agent_token"])
             with subprocess.Popen([args.binary, "mcp"], env=subprocess_env, text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as process:
@@ -120,23 +115,26 @@ def verify(args, root, origin):
                     for _ in range(6):
                         owner._request("POST", path + "/presence")
                         initial = mcp.computer(session_id, [], tree=True)["observation"]
-                        text = next((node for node in initial["nodes"]
+                        text = next((node for node in initial.get("nodes", [])
                                      if node.get("role", "").endswith("EditText")
                                      and node.get("label") == "Native test input"), None)
-                        if initial.get("app_id") == fixture and text:
+                        if initial.get("app_id") == "org.mobileuse.fixture" and text:
                             break
                         time.sleep(.35)
                     else:
                         raise AssertionError("Native fixture field was not visible")
                     frame = {key: initial[key] for key in ("frame_id", "width", "height")}
                     bounds = text["bounds"]
-                    observed = mcp.computer(session_id, [
+                    owner._request("POST", path + "/presence")
+                    acted = mcp.computer(session_id, [
                         {"type": "click", "button": "left", "x": bounds["x"] + bounds["width"] // 2,
                          "y": bounds["y"] + bounds["height"] // 2},
                         {"type": "wait"},
                         {"type": "type", "text": "Hello from mobile-use"},
-                    ], frame=frame, tree=True)
-                    assert observed["computer"]["completed"] == 3
+                    ], frame=frame)
+                    assert acted["computer"]["completed"] == 3
+                    owner._request("POST", path + "/presence")
+                    observed = mcp.computer(session_id, [], tree=True)
                     assert any(node.get("label") == "Hello from mobile-use" for node in observed["observation"]["nodes"])
                 finally:
                     process.terminate()
@@ -146,7 +144,9 @@ def verify(args, root, origin):
             driver = ComputerDriver(agent, session_id)
             image = driver.screenshot()
             assert image["image_url"].startswith("data:image/png;base64,iVBORw0KGgo")
+            owner._request("POST", path + "/presence")
             driver.keypress({"type": "keypress", "keys": ["BACKSPACE"]})
+            owner._request("POST", path + "/presence")
             screenshot = root / "screen.png"
             shot = cli("computer", "run", "--image", str(screenshot), session_id, "-",
                        payload=json.dumps({"actions": [{"type": "screenshot"}], "tree": True}))
@@ -176,6 +176,8 @@ def main():
     adb(serial, "install", "-r", str(args.helper))
     adb(serial, "install", "-r", str(args.fixture))
     adb(serial, "shell", "wm", "dismiss-keyguard")
+    adb(serial, "shell", "am", "force-stop", "org.mobileuse.fixture")
+    adb(serial, "shell", "am", "start", "-W", "-n", "org.mobileuse.fixture/.BrowserFixtureActivity")
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

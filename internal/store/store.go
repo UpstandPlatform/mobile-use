@@ -1021,7 +1021,8 @@ func (s *Store) BeginOperation(ctx context.Context, actor wire.Actor, id string,
 		err = tx.QueryRowContext(ctx, s.query(`SELECT COUNT(*) FROM operations
 			WHERE workspace = ? AND session_id = ? AND id <> ? AND state = 'executing'
 			AND (kind = 'computer' OR ? = 'computer')
-			AND updated_at >= CASE WHEN kind IN ('computer','app_install','app_reset','') THEN ? ELSE ? END`),
+			AND updated_at >= ?
+			AND (updated_at >= ? OR kind IN ('computer','app_install','app_reset',''))`),
 			actor.Workspace, id, op.ID, op.Kind, now.Add(-wire.ComputerTimeout).UnixMilli(), now.Add(-ConnectorTTL).UnixMilli()).Scan(&overlapping)
 		if err != nil {
 			return err
@@ -1030,7 +1031,7 @@ func (s *Store) BeginOperation(ctx context.Context, actor wire.Actor, id string,
 			return wire.Error("OPERATION_IN_PROGRESS", "Wait for the current device operation to finish.", 409)
 		}
 		deadline := minTime(now.Add(budget), session.ExpiresAt)
-		if session.Profile == wire.Personal {
+		if session.Profile == wire.Personal && op.Kind != "computer" {
 			deadline = minTime(deadline, session.OwnerPresentUntil)
 		}
 		if !op.IsAppMaintenance() && op.Kind != "computer" {
@@ -1055,7 +1056,15 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (s *Store) Confirm(ctx context.Context, target Target, now time.Time) error {
-	return s.scoped(ctx, target.Workspace, func(tx *sql.Tx) error {
+	_, err := s.ConfirmedDeadline(ctx, target, now)
+	return err
+}
+
+// ConfirmedDeadline verifies the current session generation and returns the
+// lease deadline a connector must enforce, including when owner presence expires.
+func (s *Store) ConfirmedDeadline(ctx context.Context, target Target, now time.Time) (time.Time, error) {
+	var deadline time.Time
+	err := s.scoped(ctx, target.Workspace, func(tx *sql.Tx) error {
 		d, err := s.deviceLocked(ctx, tx, target.Workspace, target.Device, now)
 		if err != nil {
 			return err
@@ -1067,8 +1076,13 @@ func (s *Store) Confirm(ctx context.Context, target Target, now time.Time) error
 		if !isLive(d, session, now) || d.Connector != target.Connector || session.Generation != target.Generation {
 			return wire.ErrExpired
 		}
+		deadline = minTime(session.ExpiresAt, d.until)
+		if session.Profile == wire.Personal {
+			deadline = minTime(deadline, session.OwnerPresentUntil)
+		}
 		return nil
 	})
+	return deadline, err
 }
 
 func (s *Store) FinishOperation(ctx context.Context, actor wire.Actor, target Target, result wire.Result, now time.Time) error {

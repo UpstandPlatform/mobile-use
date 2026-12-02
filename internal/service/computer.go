@@ -20,11 +20,13 @@ func (s *Service) computer(ctx context.Context, ticket store.Ticket) wire.Result
 		if ctx.Err() != nil {
 			return wire.Result{}, wire.ErrExpired
 		}
-		if err := s.Store.Confirm(ctx, ticket.Target, time.Now()); err != nil {
+		now := time.Now()
+		leaseDeadline, err := s.Store.ConfirmedDeadline(ctx, ticket.Target, now)
+		if err != nil {
 			return wire.Result{}, err
 		}
 		cmd := ticket.Dispatch
-		cmd.Deadline = minTime(cmd.Deadline, time.Now().Add(store.ConnectorTTL))
+		cmd.Deadline = minTime(cmd.Deadline, minTime(leaseDeadline, now.Add(store.ConnectorTTL)))
 		cmd.Operation = op
 		step, cancel := context.WithDeadline(ctx, cmd.Deadline)
 		defer cancel()

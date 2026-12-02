@@ -98,7 +98,13 @@ func setup(t *testing.T) fixture {
 func setupFleet(t *testing.T, deviceCount int) fixture {
 	t.Helper()
 	ctx := t.Context()
-	db, err := store.Open(ctx, t.TempDir()+"/store.sqlite", os.Getenv("MOBILE_USE_TEST_POSTGRES"))
+	sqlitePath := t.TempDir() + "/store.sqlite"
+	if deviceCount > 1 {
+		// The fleet test exercises concurrent admission and control. Keep
+		// host filesystem flush latency separate from its connector deadlines.
+		sqlitePath = "file:fleet-" + wire.NewID() + "?mode=memory&cache=shared"
+	}
+	db, err := store.Open(ctx, sqlitePath, os.Getenv("MOBILE_USE_TEST_POSTGRES"))
 	if err != nil {
 		t.Fatal(err)
 	}

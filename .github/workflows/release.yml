@@ -8,6 +8,11 @@ on:
         description: Existing release tag to build with the workflow on main
         required: true
         type: string
+      macos_runner:
+        description: Hosted runner for the macOS Go checks
+        type: choice
+        default: macos-latest
+        options: [macos-latest, macos-26-intel]
 
 permissions:
   contents: read
@@ -56,6 +61,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       source: ${{ needs.version.outputs.source }}
+      macos_runner: ${{ inputs.macos_runner || 'macos-latest' }}
 
   desktop:
     needs: version

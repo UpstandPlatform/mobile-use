@@ -8,13 +8,17 @@ on:
       source:
         type: string
         default: ''
+      macos_runner:
+        type: string
+        default: macos-latest
 permissions:
   contents: read
 jobs:
   go:
     strategy:
+      fail-fast: false
       matrix:
-        runner: [ubuntu-latest, windows-latest, macos-latest]
+        runner: [ubuntu-latest, windows-latest, "${{ inputs.macos_runner || 'macos-latest' }}"]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

@@ -1,147 +1,180 @@
-# mobile-use
+<div align="center">
+  <h1>mobile-use</h1>
+  <p><strong>Control physical Android phones and iPhones from AI agents or an operator console.</strong></p>
+  <p>Run a zero-config workstation daemon with QR Wi-Fi pairing and WebRTC screen streaming, or connect device hosts to a private deployment via MCP and HTTP APIs.</p>
 
-Control enrolled Android phones and iPhones from an agent or operator console. Run the service on your workstation, or connect authorized device hosts to your own private deployment. Agents connect through MCP or the HTTP API.
+  <p>
+    <a href="https://github.com/UpstandPlatform/mobile-use/releases"><img src="https://img.shields.io/github/v/release/UpstandPlatform/mobile-use?style=flat-square" alt="Latest Release" /></a>
+    <a href="docs/verification.md"><img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue?style=flat-square" alt="Supported Platforms" /></a>
+  </p>
 
-[Downloads](https://github.com/UpstandPlatform/mobile-use/releases) · [Deployment guide](docs/operations.md) · [Verification status](docs/verification.md)
+  <p>
+    <a href="#quickstart-in-3-steps"><strong>Quickstart →</strong></a> ·
+    <a href="https://github.com/UpstandPlatform/mobile-use/releases">Downloads</a> ·
+    <a href="#connect-an-ai-agent-codex-claude-cursor">MCP Setup</a> ·
+    <a href="docs/operations.md">Deployment Guide</a> ·
+    <a href="docs/verification.md">Verification Matrix</a>
+  </p>
+</div>
 
-The standalone product introduction site is in [landing/mobile-use-landing](landing/mobile-use-landing/README.md). Import the repository into Vercel with the repository root (`.`) as the project root. The root [vercel.json](vercel.json) routes all public paths to the `landing` Next.js service; the device server, embedded console, and SDKs stay outside this Vercel deployment.
+---
 
-```mermaid
-flowchart LR
-    Agent[MCP agent] -->|sessions and actions| Service[mobile-use service]
-    Console[Operator console] -->|approval and viewing| Service
-    Connector[Device connector] -->|local API or mutual TLS| Service
-    Service -->|authorized commands| Connector
-    Connector -->|authorized ADB| Android[Android]
-    Connector -->|Appium on a Mac| iPhone[iPhone]
-    Companion[Android companion] -->|HTTPS frames and sensors| Service
-    Service -->|approved requests| Companion
-```
+## Quickstart in 3 Steps
 
-## Choose how to connect
-
-| Goal | Install | Device requirements |
-| --- | --- | --- |
-| Android gestures, app actions, or WebView inspection | Desktop binary and Android SDK Platform Tools | Authorized USB or Wireless Debugging |
-| Android screen, camera, and microphone sharing | Signed companion APK | Android 14+, an HTTPS endpoint the phone trusts, and on-device approval |
-| iPhone automation | macOS binary, Xcode, Appium XCUITest, and signed WebDriverAgent | Mac trust and iPhone Developer Mode |
-| Private remote control | Container or Helm chart, PostgreSQL, OIDC, and a device connector | Network access between the private service, agent, and connector |
-
-## Install and start the desktop console
-
-Download your platform archive from [Releases](https://github.com/UpstandPlatform/mobile-use/releases). Use `amd64` for Intel and AMD PCs and `arm64` for Apple Silicon or other ARM64 systems. This private repository and its packages require GitHub project access. Compare the download to its entry in `SHA256SUMS` using `Get-FileHash -Algorithm SHA256 <archive>` on Windows, `shasum -a 256 <archive>` on macOS, or `sha256sum <archive>` on Linux.
-
-Extract the archive. From its folder, run `up` to initialize local credentials, start the workstation daemon with automatic local Wi-Fi companion TLS + mDNS, and open the desktop web console in your browser (Linux, macOS, or Windows). On Windows, substitute `.\mobile-use.exe` for `./mobile-use`.
+1. **Download your binary** from [GitHub Releases](https://github.com/UpstandPlatform/mobile-use/releases) (`amd64` for Intel/AMD PCs, `arm64` for Apple Silicon/ARM64) and extract the archive.
+2. **Start the workstation daemon & console** (provisions local credentials, LAN TLS + mDNS discovery, and opens the web UI):
 
 ```sh
 ./mobile-use up
 ```
 
-Starting with v0.2.5, update the installed CLI to the latest stable GitHub release with `mobile-use upgrade`. The public release can be checked and downloaded directly from GitHub without another account or tool. Use `mobile-use upgrade --check` to check without installing. Windows stages a checksum-verified update and replaces the executable after running `mobile-use` processes release it.
+*(On Windows, run `.\mobile-use.exe up`. To run steps separately, execute `./mobile-use init`, `./mobile-use serve`, and `./mobile-use ui`.)*
 
-Or run each step manually:
+3. **Pair a phone** from the browser console using **+ Add device** (scan a QR code over Wi-Fi or connect via USB/Wireless ADB) and approve the session on-device.
 
-```sh
-./mobile-use init
-./mobile-use serve
-./mobile-use ui
-```
+> **Upgrading:** From `v0.2.5+`, run `./mobile-use upgrade` to download and verify the latest release automatically (`./mobile-use upgrade --check` to preview).
 
-Keep the daemon running while using the console or an agent.
+---
 
-### Control an Android phone (USB or Wi-Fi ADB)
-
-1. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) and add its directory to `PATH`.
-2. Enable Developer options on the phone:
-   - **USB:** enable USB debugging, connect the cable, and approve the computer’s key.
-   - **Wi-Fi (same network):** enable **Wireless debugging**, then either open **Add device → Android Wi-Fi (ADB)** in the desktop console to scan and pair, or use the CLI:
-     ```sh
-     ./mobile-use wifi scan
-     ./mobile-use wifi pair HOST:PAIRING_PORT 123456
-     ./mobile-use wifi connect HOST:DEBUG_PORT
-     ```
-3. Run `./mobile-use devices` or `./mobile-use doctor`. In the console (or with `./mobile-use enroll <DEVICE_ID>`), enroll the phone. Use a personal profile for a phone whose sessions require owner approval. Use a dedicated profile for unattended, policy-granted devices.
-4. Click **+ Allow local-agent (MCP)** in the console’s **Agent grants** editor (or pass `--grant local-agent=...` to `enroll`) to let your workstation agent inspect and tap.
-
-With an ADB connection, install `mobile-use-control-<version>.apk` using `adb install -r <apk>` and pass `--android-control-helper` to `serve`, `up`, or `connector` for Unicode input and multi-touch gestures. The server probes the helper and advertises `multi_touch` only when that connector supports it. The Android companion supports multi-touch through AccessibilityService when enabled. For WebRTC viewing, download `scrcpy-server-v4.0` from the [official scrcpy release](https://github.com/Genymobile/scrcpy/releases/tag/v4.0) and pass `--scrcpy-server /path/to/scrcpy-server-v4.0`. The connector verifies the server file before capture.
-
-### Pair the Android companion (QR code or Wi-Fi discovery)
-
-Download `mobile-use-companion-<version>.apk` on Android 14 or later. Open it in the phone’s Files app and, if Android prompts you, allow that app to install the package. Official builds use the [Android release certificate](deploy/android-release-certificate.pem).
-
-1. **Workstation over Wi-Fi (zero-config):** `mobile-use up` (or `serve`) automatically provisions a pinned TLS certificate in your config directory, binds a LAN companion listener, and advertises your computer via mDNS (`_mobile-use._tcp`). Click **+ Add device → Companion (QR & Wi-Fi)** in the console or run `./mobile-use pair` to display a QR code and 8-character pairing code (`XXXX-XXXX`).
-2. **Pair from the phone:** Open the **mobile-use** app on Android and either:
-   - Tap **Scan QR code** and scan the QR code shown in the console or terminal, or
-   - Tap your computer under **Nearby on Wi-Fi**, verify the fingerprint, and enter the 8-character code.
-3. **Remote HTTPS servers:** Configure `--companion-origin` on the remote server and point your local CLI with `./mobile-use remote set --url https://... --token <TOKEN>`. Then scan the QR code or choose **Remote HTTPS** in the Android app.
-4. To receive session and sensor request notifications while away from the app, turn on **Background connection** in the paired phone screen and allow notifications. Android keeps an ongoing notification while it polls for requests; use its **Turn off** action or the in-app switch to stop it. Request notifications hide their details on the lock screen and open the app for review.
-5. For more reliable screen-off operation, open the app’s Android settings and set battery use to **Unrestricted** where that option is available. Android Doze and some device manufacturers can still defer background network access. The companion attempts to restart this opt-in connection after reboot and the first unlock, but a force-stopped app must be opened again by the user.
-6. Approve the session on the phone. The companion can discover and launch installed apps by default. To let an agent inspect and control the UI, enable **mobile-use device control** under Android **Settings → Accessibility**; the app explains what it can see and do during an approved session. Keep the phone unlocked for UI reading and actions. Screen capture is separate: tap **Share screen** on the active card and accept Android’s screen-capture prompt. Camera and microphone sharing each need their own approval. The console shows live video automatically. Use **Stop** to end the session, or **Unpair companion** to revoke pairing.
-
-An updated companion and server use WebRTC for the console’s live feeds. The screen viewer can fall back to JPEG previews. On Android, the companion’s approved control channel works over the same local Wi-Fi or remote HTTPS pairing: app discovery and launch are available after pairing, and enabling the accessibility service adds the UI tree, touch gestures, text input, navigation, and browser accessibility controls. Browser inspection reads the visible accessibility tree rather than full DOM. Android restricts force-stopping other apps and silently installing or resetting packages; use the ADB connector and pinned app catalog for those tasks. iPhone controls use Appium/WebDriverAgent. Android requires fresh consent for each screen capture, and a locked, powered-off, or protected screen may produce blank frames. See Android’s guidance for [screen capture](https://developer.android.com/media/grow/media-projection), [notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission), and [Doze behavior](https://developer.android.com/training/monitoring-device-state/doze-standby).
-
-#### Verify background access
-
-1. Pair the phone, enable **Background connection**, and allow notifications. Send mobile-use to the background with the Home gesture; leave it enabled in Android’s ongoing notification.
-2. Create a session for that phone in the console. The phone should show a private approval notification. Unlock it, tap **Review**, then approve or deny in the app. Repeat with a camera or microphone request to check sensor alerts.
-3. For screen capture, approve a screen session in the app and accept Android’s capture prompt. Confirm frames arrive in the console, then lock the phone and check the persistent sharing notification. A black or blank image with the display off is an Android capture limitation; stop sharing from the notification or app when finished.
-4. Turn **Background connection** off and confirm its ongoing notification disappears. The next requests should wait until the app is opened again.
-
-### Connect an iPhone
-
-Use a Mac with Xcode and a compatible Appium XCUITest driver. Provision signed WebDriverAgent, start Appium on loopback, and pass `--appium` and `--ios-config` to `serve`, `up`, or `connector`. The [iPhone setup guide](docs/operations.md#iphone-connector) covers inventory and video. Physical device certification is tracked in the [verification status](docs/verification.md).
-
-## Connect an agent (Codex, Claude, Cursor)
-
-Open the **MCP & Agents** tab in the desktop console or run `./mobile-use mcp-config` to copy exact setup commands for your system:
-
-```sh
-codex mcp add mobile-use -- /absolute/path/mobile-use mcp
-claude mcp add --transport stdio mobile-use -- /absolute/path/mobile-use mcp
-```
-
-A workstation install reads its local agent token automatically. To connect the CLI and stdio MCP server to a remote server, run `./mobile-use remote set --url https://... --token <TOKEN>` (or set `MOBILE_USE_URL` and `MOBILE_USE_TOKEN`). Use the agent credential for automation and keep the admin credential for the console.
-
-A typical MCP request can be phrased naturally in Codex, such as “Use mobile-use to open Instagram on my phone.” The agent lists devices, selects the right online phone, requests Apps, waits for on-device approval, calls `apps_list`, chooses the exact package ID, and calls `app_launch`. To add a phone, guide the user through **Add device** in the console or `mobile-use pair`, using local Wi-Fi or remote HTTPS as appropriate. The owner approves every session on the phone.
-
-After pairing, Android `apps_list` returns launchable apps with display names and package IDs; `app_launch` needs only Apps. Enabling **mobile-use device control** in Android **Settings → Accessibility** adds UI-tree, touch, text, navigation, and browser accessibility control for approved sessions. Use `ui_find` to search the current tree by label, hint, role, resource ID, and state; it returns a fresh frame ID and up to 200 matches. `ui_action` can tap, double tap, long press, or scroll a returned node after the server rechecks its frame, visibility, and bounds. Use `touch_gesture` for viewport-relative tap, double tap, long press, swipe, drag, scroll, fling, pinch, rotate, two-finger tap, and multi-finger paths. Each path contains normalized start and end points; send two to five paths for concurrent fingers when `multi_touch` is advertised. Coordinates start at the viewport's top-left, with x increasing right and y increasing down; both values are fractions from 0 to less than 1. Use `keyboard_type` only after focusing a field, and use `navigation_key` for actions supported by that connector. Screen capture is a separate capability and needs approval in the companion and Android’s capture prompt. Keep the phone unlocked while reading or controlling its screen. Send a fresh `frame_id` for every screen-relative action and a unique `operation_id` for each action. If an outcome is unknown, observe the phone before retrying.
-
-The MCP `device_capabilities` response shows which features each enrolled device actually supports. Accessibility-based browser support reads the visible UI tree, not the full page DOM or developer tools. Android companion sessions cannot force-stop apps or silently install/reset APKs. For install or reset through MCP, configure the connector’s pinned `--android-catalog`, enroll the Android device as **Dedicated**, and grant the agent **Approved app install/reset**. In an active ADB session with Apps and app-management access, call `apps_catalog`, then `app_install` or `app_reset` with the exact confirmation `install <artifact_id>` or `reset <artifact_id>`. The connector only accepts the catalog’s APKs. Android multi-touch on an ADB connector uses the **Android control helper APK** and `--android-control-helper`; companion touch uses Android AccessibilityService when `multi_touch` is advertised.
+## Architecture Overview
 
 ```mermaid
 flowchart LR
-    Request[Request access] --> Profile{Device profile}
-    Profile -->|Personal| Consent[Owner approves and stays present]
-    Profile -->|Dedicated| Grant[Policy grants requested access]
-    Consent --> Lease[Active session]
-    Grant --> Lease
-    Lease --> Control[Observe and act]
-    Control --> End[Stop or expire]
+    Agent[MCP Agent] -->|Sessions & Actions| Service[mobile-use Service]
+    Console[Operator Console] -->|Approval & Live View| Service
+    Connector[Device Connector] -->|Local API / mTLS| Service
+    Service -->|Authorized Commands| Connector
+    Connector -->|ADB / Control Helper| Android[Android]
+    Connector -->|Appium / WebDriverAgent| iPhone[iPhone]
+    Companion[Android Companion APK] -->|HTTPS / WebRTC / Sensors| Service
+    Service -->|Approved Requests| Companion
 ```
 
-## Install the private service
+---
 
-Download the deployment bundle and use `ghcr.io/upstandplatform/mobile-use:<version>` or the immutable reference in `oci-image.txt`. Authenticate to GHCR with a credential that has `read:packages` and access to the package. For offline installation, use `docker load -i <oci-linux-archive.tar.gz>` and set `MOBILE_USE_IMAGE` to the image name printed by Docker.
+## Choose Your Connection Mode
 
-Copy the [environment template](deploy/mobile-use.env.example) to a private file outside the extracted bundle. Configure PostgreSQL, HTTPS certificates, an OIDC issuer and audience, and the connector CA using the [private deployment guide](docs/operations.md#private-service-and-connectors). Then run:
+| Goal | Required Components | Device Requirements |
+| :--- | :--- | :--- |
+| **Android Screen, Camera & UI Control (No Cable)** | Desktop binary + Signed Companion APK | Android 14+, LAN Wi-Fi or trusted HTTPS endpoint, on-device approval |
+| **Android Gestures, App Install/Reset & WebView** | Desktop binary + Android SDK Platform Tools (`adb`) | Authorized USB Debugging or Wireless ADB |
+| **iPhone Automation** | macOS binary + Xcode + Appium XCUITest + signed WebDriverAgent | Mac trust + iPhone Developer Mode |
+| **Private Team / Fleet Deployment** | Docker / Helm chart + PostgreSQL + OIDC + Device Connector | Network reachability between private service, agents, and connectors |
+
+---
+
+## Connect an AI Agent (Codex, Claude, Cursor)
+
+Open **MCP & Agents** in the desktop console or run `./mobile-use mcp-config` to print exact `stdio` commands for your environment:
+
+```sh
+# Codex CLI
+codex mcp add mobile-use -- /absolute/path/mobile-use mcp
+
+# Claude Code
+claude mcp add --transport stdio mobile-use -- /absolute/path/mobile-use mcp
+```
+
+*   **Local vs. Remote:** Workstation installs load local agent tokens automatically. To target a remote server, run `./mobile-use remote set --url https://... --token <TOKEN>` (or set `MOBILE_USE_URL` and `MOBILE_USE_TOKEN`).
+*   **Session Consent Model:** Personal devices require explicit on-device owner approval per session; Dedicated devices follow pre-authorized policy grants.
+
+```mermaid
+flowchart LR
+    Request[Agent Requests Access] --> Profile{Device Profile}
+    Profile -->|Personal| Consent[Owner Approves on Phone]
+    Profile -->|Dedicated| Grant[Policy Auto-Grants]
+    Consent --> Lease[Active Session Lease]
+    Grant --> Lease
+    Lease --> Control[Observe & Act via MCP]
+    Control --> End[Stop or Expire]
+```
+
+### MCP Capabilities & Guardrails
+
+*   **App Discovery & Launch (`apps_list`, `app_launch`):** Available immediately after pairing.
+*   **UI Tree & Accessibility Actions (`ui_find`, `ui_action`):** Enabled via **Settings → Accessibility → mobile-use device control**. Returns up to 200 matches with fresh `frame_id` verification before tapping, double-tapping, long-pressing, or scrolling.
+*   **Multi-Touch & Coordinates (`touch_gesture`, `keyboard_type`, `navigation_key`):** Uses normalized viewport coordinates (`0.0` to `<1.0` from top-left) and requires a fresh `frame_id` + unique `operation_id` per action.
+*   **Dedicated App Management (`apps_catalog`, `app_install`, `app_reset`):** Supported over ADB on **Dedicated** devices configured with `--android-catalog` and **Approved app install/reset** grants.
+*   **Live Screen Capture:** Requested separately and gated by Android's MediaProjection prompt (requires an unlocked screen).
+
+---
+
+## Device Setup Guides
+
+### 1. Pair the Android Companion (QR Code or Wi-Fi Discovery)
+
+1. Install `mobile-use-companion-<version>.apk` on **Android 14+** (signed with the [Android release certificate](deploy/android-release-certificate.pem)).
+2. Click **+ Add device → Companion (QR & Wi-Fi)** in the console or run `./mobile-use pair` to display a QR code and 8-character pairing code (`XXXX-XXXX`).
+3. Open **mobile-use** on your phone and tap **Scan QR code** (or select your workstation under **Nearby on Wi-Fi** via mDNS `_mobile-use._tcp`).
+4. **Enable UI Control & Streaming:**
+   * Turn on **Settings → Accessibility → mobile-use device control** to allow UI inspection and gestures.
+   * Tap **Share screen** on the active session card and accept Android's capture prompt for WebRTC live viewing.
+5. **Optional Background Polling:** Enable **Background connection** in the app, allow notifications, and set battery usage to **Unrestricted** to receive lock-screen approval alerts while away from the app. *(See [Verification Steps](#verify-background-access) below.)*
+
+### 2. Control Android over USB or Wi-Fi ADB
+
+1. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) and add `adb` to your `PATH`.
+2. Enable **USB debugging** or **Wireless debugging** in Android Developer Options:
+   ```sh
+   ./mobile-use wifi scan
+   ./mobile-use wifi pair HOST:PAIRING_PORT 123456
+   ./mobile-use wifi connect HOST:DEBUG_PORT
+   ```
+3. Verify connectivity with `./mobile-use devices` or `./mobile-use doctor`, then enroll via `./mobile-use enroll <DEVICE_ID>` (or in the console).
+4. Grant agent access under **Agent grants → + Allow local-agent (MCP)** (or `--grant local-agent=...`).
+5. **Optional Helper Flags:**
+   * Install `mobile-use-control-<version>.apk` (`adb install -r <apk>`) and pass `--android-control-helper` for Unicode text and multi-touch gestures.
+   * Download `scrcpy-server-v4.0` from [scrcpy releases](https://github.com/Genymobile/scrcpy/releases/tag/v4.0) and pass `--scrcpy-server /path/to/scrcpy-server-v4.0` for ADB WebRTC video.
+
+### 3. Connect an iPhone (macOS)
+
+1. Install Xcode and a compatible Appium XCUITest driver on a Mac, and provision a signed **WebDriverAgent**.
+2. Start Appium on loopback and launch the daemon with `--appium` and `--ios-config`.
+3. See the [iPhone Connector Guide](docs/operations.md#iphone-connector) and [Verification Status](docs/verification.md) for physical device setup.
+
+---
+
+## Private Server Deployment (Docker & Kubernetes)
+
+Authenticate to GitHub Container Registry (`read:packages`) to pull `ghcr.io/upstandplatform/mobile-use:<version>` (or load an offline archive with `docker load -i <oci-linux-archive.tar.gz>`).
+
+1. Copy [deploy/mobile-use.env.example](deploy/mobile-use.env.example) outside the bundle and configure PostgreSQL, HTTPS TLS certificates, OIDC issuer/audience, and the connector CA.
+2. Start the stack:
 
 ```sh
 docker compose --env-file /path/to/mobile-use.env -f deploy/compose.yaml up -d --no-build
 ```
 
-For Kubernetes, use the Helm release archive. Set `image`, `imagePullSecrets` for private registries, and the TLS and database Secrets described in the same guide.
+For Kubernetes deployments, use the Helm release archive with `imagePullSecrets` and TLS/database secrets as documented in the [Private Deployment Guide](docs/operations.md#private-service-and-connectors).
 
-## Build from source
+---
 
-Use Go 1.26+, Node.js 24+, and, for Android, JDK 17 and Android SDK 36.
+## Build from Source & Project Layout
+
+**Prerequisites:** Go `1.26+`, Node.js `24+`, JDK `17`, and Android SDK `36`.
 
 ```sh
-npm --prefix web ci
-npm --prefix web run build
+npm --prefix web ci && npm --prefix web run build
 go build -o mobile-use ./cmd/mobile-use
 go test ./... -count=1
+
 cd android
 ./gradlew :companion:assembleDebug :companion:lintDebug :control:assembleDebug
 ```
 
-On Windows, build with `-o mobile-use.exe` and use `gradlew.bat`. See the [release process](docs/release.md) and the [verified platform matrix](docs/verification.md).
+*(On Windows, use `-o mobile-use.exe` and `gradlew.bat`. Check archive integrity against `SHA256SUMS` using `shasum -a 256`, `sha256sum`, or `Get-FileHash -Algorithm SHA256`.)*
+
+### Reference & Deployment Notes
+
+*   **Release & Verification:** See [docs/release.md](docs/release.md) and [docs/verification.md](docs/verification.md).
+*   **Marketing Landing Site:** Located in [landing/mobile-use-landing](landing/mobile-use-landing/README.md). Import the repository root (`.`) into Vercel; [vercel.json](vercel.json) routes public paths to the Next.js landing app while keeping the device server, console, and SDKs isolated.
+
+<details>
+<summary><strong>Checklist: Verify Android Background Access</strong></summary>
+
+1. Pair the phone, enable **Background connection**, and allow notifications. Background the app via Home gesture and verify Android's ongoing notification remains active.
+2. Start a session from the console; confirm a privacy-masked approval notification appears on the lock screen, tap **Review**, and test Approve/Deny (repeat for camera/mic requests).
+3. Accept Android's screen-capture prompt and verify live frames in the console. Lock the screen to confirm the persistent sharing indicator (black frames while powered off are an Android OS limitation).
+4. Toggle **Background connection** off and confirm the ongoing notification disappears.
+
+</details>

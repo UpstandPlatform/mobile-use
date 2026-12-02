@@ -19,6 +19,18 @@ export type Session = {
   expires_at: string;
 };
 export type Point = { x: number; y: number };
+export type ComputerFrame = { frame_id: string; width: number; height: number };
+export type ComputerAction =
+  | ({ type: 'click'; button?: string | null; keys?: string[] | null } & Point)
+  | ({ type: 'double_click'; keys?: string[] | null } & Point)
+  | ({ type: 'move' } & Point)
+  | { type: 'drag'; path: Point[]; keys?: string[] | null }
+  | ({ type: 'scroll'; scroll_x: number; scroll_y: number; keys?: string[] | null } & Point)
+  | { type: 'keypress'; keys: string[] }
+  | { type: 'type'; text: string }
+  | { type: 'wait' | 'screenshot' };
+export type ComputerRequest = { actions: ComputerAction[]; frame?: ComputerFrame; tree?: boolean };
+
 export type TouchPath = { start: Point; end: Point };
 export type UINode = {
   id: string;
@@ -69,6 +81,7 @@ type BrowserAction = { context_id: string; document_id: string } & (
 );
 type SensorType = 'camera' | 'microphone';
 export type Operation =
+  | { kind: 'computer'; id: string; computer: ComputerRequest }
   | { kind: 'observe'; observe: { screen: boolean; tree: boolean; wait_for?: string; timeout_ms?: number } }
   | { kind: 'act'; id: string; action: Action }
   | { kind: 'apps_list' | 'browser_contexts' }
@@ -83,6 +96,7 @@ export type Artifact = { mime: 'image/png' | 'image/jpeg' | 'audio/wav'; data: s
 export type Result = {
   id: string;
   state: 'succeeded' | 'failed' | 'executing' | 'outcome_unknown';
+  computer?: { completed: number; failed_index?: number };
   observation?: {
     frame_id: string;
     captured_at: string;
@@ -128,8 +142,15 @@ export class MobileUse {
   status(sessionID: string) { return this.request<Session>('GET', this.path(sessionID)); }
 
   operate(sessionID: string, operation: Operation) {
-    const timeout = operation.kind === 'app_install' || operation.kind === 'app_reset' ? 24000 : 15000;
+    const timeout = ['app_install', 'app_reset', 'computer'].includes(operation.kind) ? 24000 : 15000;
     return this.request<Result>('POST', `${this.path(sessionID)}/operations`, operation, timeout);
+  }
+
+  computer(sessionID: string, request: ComputerRequest, operationID: string = globalThis.crypto.randomUUID()) {
+    const frame = request.frame && {
+      frame_id: request.frame.frame_id, width: request.frame.width, height: request.frame.height,
+    };
+    return this.operate(sessionID, { kind: 'computer', id: operationID, computer: { ...request, frame } });
   }
 
   end(sessionID: string) { return this.request<Session>('POST', `${this.path(sessionID)}/end`); }

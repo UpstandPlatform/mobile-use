@@ -256,12 +256,12 @@ jobs:
             --set oidcAudience=https://mobile-use.example.test/mcp
           helm package deploy/helm/mobile-use --version "$RELEASE_VERSION" --app-version "$RELEASE_TAG" --destination release
           tar -czf "release/mobile-use-$RELEASE_TAG-deploy.tar.gz" LICENSE README.md deploy docs/operations.md
-          tar -czf "release/mobile-use-$RELEASE_TAG-agent-sdks.tar.gz" LICENSE sdk api/openapi.yaml
+          tar -czf "release/mobile-use-$RELEASE_TAG-agent-sdks.tar.gz" LICENSE sdk api/openapi.yaml docs/computer-use.md
           python -m pip install build==1.3.0
           sed -i "s/^version = .*/version = \"$RELEASE_VERSION\"/" sdk/python/pyproject.toml
           python -m build --wheel --outdir release sdk/python
           python -m pip install --no-deps release/*.whl
-          python -c 'from mobile_use import Client; Client("http://127.0.0.1:8787", "test")'
+          python -c 'from mobile_use import Client; from mobile_use.computer import ComputerDriver; ComputerDriver(Client("http://127.0.0.1:8787", "test"), "session")'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: tooling

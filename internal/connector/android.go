@@ -369,6 +369,17 @@ func (a *androidDevice) Action(ctx context.Context, action wire.Action, display 
 		if len(paths) != 1 {
 			return wire.ErrUnsupported
 		}
+		if len(action.Waypoints) > 0 {
+			if !a.helper {
+				return wire.Error("UNSUPPORTED", "Install the Android control helper for a drag with intermediate points, or send a two-point drag.", 422)
+			}
+			points := make([][2]int, 0, len(action.Waypoints)+2)
+			for _, point := range action.DragPoints() {
+				x, y := Pixel(point, display)
+				points = append(points, [2]int{x, y})
+			}
+			return a.instrument(ctx, map[string]any{"type": "drag_path", "paths": [][][2]int{points}, "duration_ms": 450})
+		}
 		x, y := Pixel(paths[0].Start, display)
 		x2, y2 := Pixel(paths[0].End, display)
 		duration := action.DurationMS

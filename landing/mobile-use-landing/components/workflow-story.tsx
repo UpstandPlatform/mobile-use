@@ -25,7 +25,7 @@ const steps = [
     index: "03",
     eyebrow: "Act",
     title: "Turn context into a deliberate action.",
-    body: "MCP tools find visible UI elements, inspect installed apps, and send a tap, gesture, key, or app command through the connector’s granted capabilities.",
+    body: "Send a short batch of taps, swipes, or text through MCP, the CLI, or an SDK. Read the updated screenshot before deciding what to do next.",
     signal: "Find · verify · act",
   },
 ]

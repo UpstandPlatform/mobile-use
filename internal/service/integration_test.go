@@ -29,8 +29,9 @@ import (
 )
 
 type fixtureDriver struct {
-	actions atomic.Int32
-	shot    []byte
+	actions  atomic.Int32
+	shot     []byte
+	onAction atomic.Pointer[func(context.Context, wire.Action) error]
 }
 
 func (d *fixtureDriver) Display(context.Context) (connector.Display, error) {
@@ -42,8 +43,11 @@ func (d *fixtureDriver) Screenshot(context.Context) (*wire.Image, error) {
 func (d *fixtureDriver) Tree(context.Context) ([]wire.Node, error) {
 	return []wire.Node{{ID: "button", Label: "Open", Enabled: true, Clickable: true, Bounds: wire.Rect{X: 10, Y: 10, Width: 40, Height: 40}}}, nil
 }
-func (d *fixtureDriver) Action(_ context.Context, _ wire.Action, _ connector.Display, _ *wire.Rect) error {
+func (d *fixtureDriver) Action(ctx context.Context, action wire.Action, _ connector.Display, _ *wire.Rect) error {
 	d.actions.Add(1)
+	if fn := d.onAction.Load(); fn != nil {
+		return (*fn)(ctx, action)
+	}
 	return nil
 }
 func (*fixtureDriver) Apps(context.Context) ([]string, error) {
@@ -68,7 +72,7 @@ func (b fixtureBackend) Discover(context.Context) ([]connector.Found, error) {
 	for i := range b.size {
 		devices = append(devices, connector.Found{NativeID: fmt.Sprintf("testing-%d", i), Inventory: wire.Inventory{
 			Label: fmt.Sprintf("Sandbox phone %d", i+1), Platform: "android", Mode: "adb",
-			Capabilities: wire.Capabilities{wire.Screen: true, wire.Tree: true, wire.Touch: true},
+			Capabilities: wire.Capabilities{wire.Screen: true, wire.Tree: true, wire.Touch: true, wire.Text: true},
 		}})
 	}
 	return devices, nil

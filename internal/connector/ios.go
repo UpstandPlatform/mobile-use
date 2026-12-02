@@ -404,9 +404,16 @@ func touchSources(action wire.Action, display Display, rect *wire.Rect) ([]map[s
 				map[string]any{"type": "pointerDown", "button": 0},
 			)
 		}
-		if path.End != path.Start {
-			nx, ny := Pixel(path.End, display)
-			actions = append(actions, map[string]any{"type": "pointerMove", "duration": duration, "x": nx, "y": ny, "origin": "viewport"})
+		if path.End != path.Start || len(action.Waypoints) > 0 {
+			points := []wire.Point{path.End}
+			if len(action.Waypoints) > 0 {
+				points = action.DragPoints()[1:]
+			}
+			for index, point := range points {
+				nx, ny := Pixel(point, display)
+				segment := duration*(index+1)/len(points) - duration*index/len(points)
+				actions = append(actions, map[string]any{"type": "pointerMove", "duration": segment, "x": nx, "y": ny, "origin": "viewport"})
+			}
 		}
 		actions = append(actions, map[string]any{"type": "pointerUp", "button": 0})
 		return map[string]any{"type": "pointer", "id": id, "parameters": map[string]any{"pointerType": "touch"}, "actions": actions}

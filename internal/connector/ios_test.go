@@ -76,6 +76,15 @@ func TestIOSContract(t *testing.T) {
 	if payload := <-gesture; len(payload) != 2 {
 		t.Fatalf("expected two touch sources, got %d", len(payload))
 	}
+	drag := wire.Action{Type: "drag", Point: &wire.Point{X: .1, Y: .2}, Waypoints: []wire.Point{{X: .5, Y: .6}}, End: &wire.Point{X: .8, Y: .9}}
+	if err := device.Action(ctx, drag, display, nil); err != nil {
+		t.Fatal(err)
+	}
+	sources := <-gesture
+	steps := sources[0]["actions"].([]any)
+	if len(steps) != 6 || steps[3].(map[string]any)["x"] != float64(195) || steps[4].(map[string]any)["x"] != float64(312) {
+		t.Fatalf("driver skipped a drag waypoint: %+v", steps)
+	}
 	if err := device.Action(ctx, wire.Action{Type: "type", Text: "protected"}, display, nil); err != wire.ErrLocked {
 		t.Fatalf("secure field was not handed off: %v", err)
 	}

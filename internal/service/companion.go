@@ -942,11 +942,9 @@ func (c *Companion) observeControl(ctx context.Context, target store.Target, com
 	}
 	var image *wire.Image
 	if request.Screen {
-		c.mu.Lock()
-		frame, ok := c.frames[target.Device]
-		c.mu.Unlock()
-		if !ok || frame.session != target.Session || frame.generation != target.Generation || time.Since(frame.observation.CapturedAt) > 3*time.Second || frame.observation.Image == nil {
-			return wire.Result{}, wire.Error("SHARING_INACTIVE", "Start screen sharing in the companion app and approve Android’s screen-capture prompt.", http.StatusConflict)
+		frame, err := c.controlScreenshot(ctx, target, request.Fresh)
+		if err != nil {
+			return wire.Result{}, err
 		}
 		image = frame.observation.Image
 		if !request.Tree {
@@ -1006,9 +1004,49 @@ func (c *Companion) observeControl(ctx context.Context, target store.Target, com
 	return wire.Result{ID: command.Operation.ID, State: wire.Succeeded, Observation: &observation}, nil
 }
 
+func (c *Companion) controlScreenshot(ctx context.Context, target store.Target, fresh bool) (phoneFrame, error) {
+	now := time.Now()
+	if !fresh {
+		c.mu.Lock()
+		frame := c.frames[target.Device]
+		c.mu.Unlock()
+		if frame.session == target.Session && frame.generation == target.Generation &&
+			now.Sub(frame.observation.CapturedAt) <= 3*time.Second && frame.observation.Image != nil {
+			return frame, nil
+		}
+	} else {
+		events, _ := c.subscribeFrames(target.Device)
+		defer c.unsubscribeFrames(target.Device, events)
+		timeout := time.NewTimer(3 * time.Second)
+		defer timeout.Stop()
+		for {
+			c.mu.Lock()
+			frame := c.frames[target.Device]
+			c.mu.Unlock()
+			if frame.session == target.Session && frame.generation == target.Generation &&
+				frame.observation.CapturedAt.After(now) && frame.observation.Image != nil {
+				return frame, nil
+			}
+			select {
+			case event := <-events:
+				if event.kind == "status" {
+					return phoneFrame{}, wire.ErrExpired
+				}
+			case <-ctx.Done():
+				return phoneFrame{}, wire.ErrExpired
+			case <-timeout.C:
+				return phoneFrame{}, wire.Error("SCREENSHOT_UNAVAILABLE", "The companion did not deliver an updated screenshot. Check screen sharing and observe again.", http.StatusConflict)
+			}
+		}
+	}
+	return phoneFrame{}, wire.Error("SHARING_INACTIVE", "Start screen sharing in the companion app and approve Android’s screen-capture prompt.", http.StatusConflict)
+}
+
 func (c *Companion) dispatchControl(ctx context.Context, target store.Target, command wire.Dispatch) (wire.Result, error) {
 	op := command.Operation
+	var pointer wire.Action
 	if op.Kind == "act" {
+		pointer = *op.Action
 		frameID := op.Action.FrameID
 		c.mu.Lock()
 		frame, ok := c.controlFrames[target.Device][frameID]
@@ -1016,9 +1054,25 @@ func (c *Companion) dispatchControl(ctx context.Context, target store.Target, co
 			delete(c.controlFrames[target.Device], frameID)
 			ok = false
 		}
+		if ok && op.Action.Viewport != nil {
+			latest := c.frames[target.Device]
+			ok = latest.session == target.Session && latest.generation == target.Generation &&
+				time.Since(latest.observation.CapturedAt) <= 3*time.Second &&
+				op.Action.Viewport.Width == frame.width && op.Action.Viewport.Height == frame.height &&
+				frame.width == latest.observation.Width && frame.height == latest.observation.Height
+		}
 		if ok && op.Action.NodeID != "" {
 			node, exists := frame.nodes[op.Action.NodeID]
 			ok = exists && node.Enabled && node.Visible
+			if ok && frame.width > 0 && frame.height > 0 {
+				pointer.Point = &wire.Point{
+					X: (float64(node.Bounds.X) + float64(node.Bounds.Width)/2) / float64(frame.width),
+					Y: (float64(node.Bounds.Y) + float64(node.Bounds.Height)/2) / float64(frame.height),
+				}
+			}
+		}
+		if ok {
+			clear(c.controlFrames[target.Device])
 		}
 		c.mu.Unlock()
 		if !ok {
@@ -1039,6 +1093,9 @@ func (c *Companion) dispatchControl(ctx context.Context, target store.Target, co
 	c.mu.Unlock()
 	if subscriber == nil {
 		return wire.Result{}, wire.Error("PHONE_CONTROL_OFFLINE", "Open the companion app, enable Android accessibility control, and keep the approved session active.", http.StatusServiceUnavailable)
+	}
+	if op.Kind == "act" {
+		c.PublishGesture(ctx, target, pointer)
 	}
 	result, err := subscriber.request(ctx, command)
 	if err != nil {

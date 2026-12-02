@@ -1,0 +1,10 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.700
+mobile-use captures the Android test app.
+
+00:00:02.700 --> 00:00:06.000
+The MCP batch taps the field and enters text.
+
+00:00:06.000 --> 00:00:08.950
+The field reads “Hello from mobile-use.”

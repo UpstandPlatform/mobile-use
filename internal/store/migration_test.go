@@ -69,6 +69,7 @@ func TestMigratePersistedCompanionPairingState(t *testing.T) {
 	}
 	statement := "CREATE TABLE mobile_use_schema_migrations (version INTEGER PRIMARY KEY);" +
 		"INSERT INTO mobile_use_schema_migrations(version) VALUES (1);" +
+		"CREATE TABLE operations (workspace TEXT, session_id TEXT, state TEXT, updated_at BIGINT);" +
 		"CREATE TABLE audit (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, occurred_at BIGINT NOT NULL, payload TEXT NOT NULL);" +
 		"CREATE TABLE companions (token_digest TEXT PRIMARY KEY, device TEXT NOT NULL UNIQUE, workspace TEXT NOT NULL, owner TEXT NOT NULL, label TEXT NOT NULL);" +
 		"CREATE TABLE companion_pairings (digest TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner TEXT NOT NULL, expires_at BIGINT NOT NULL);" +
@@ -92,8 +93,8 @@ func TestMigratePersistedCompanionPairingState(t *testing.T) {
 	if err := opened.db.QueryRowContext(t.Context(), "SELECT MAX(version) FROM mobile_use_schema_migrations").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 	var count int
 	if err := opened.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM companion_pairings").Scan(&count); err != nil {

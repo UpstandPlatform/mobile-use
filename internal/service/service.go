@@ -45,6 +45,8 @@ func (s *Service) Operation(ctx context.Context, actor wire.Actor, session strin
 	result := wire.Result{ID: request.ID, State: wire.Failed}
 	if err := s.Store.Confirm(command, ticket.Target, time.Now()); err != nil {
 		result.Fault = wire.Public(err)
+	} else if request.Kind == "computer" {
+		result = s.computer(command, ticket)
 	} else {
 		response, err := s.Hub.Dispatch(command, ticket.Target, ticket.Dispatch)
 		if err != nil {
@@ -66,11 +68,7 @@ func (s *Service) Operation(ctx context.Context, actor wire.Actor, session strin
 		return wire.Result{ID: request.ID, State: wire.Unknown, Fault: wire.ErrUnknown}, nil
 	}
 	if result.State == wire.Succeeded && request.Kind == "act" && request.Action != nil {
-		if publisher, ok := s.Hub.Companion.(interface {
-			PublishGesture(context.Context, store.Target, wire.Action)
-		}); ok {
-			publisher.PublishGesture(finishCtx, ticket.Target, *request.Action)
-		}
+		s.publishConnectorGesture(finishCtx, ticket.Target, *request.Action)
 	}
 	switch result.State {
 	case wire.Succeeded:

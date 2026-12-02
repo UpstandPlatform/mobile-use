@@ -428,8 +428,9 @@ func TestCompanionApprovedControlChannelSupportsAppsTreeTouchTextAndBrowser(t *t
 	if err := json.Unmarshal(phonePost(t, f.origin, "", "/companion/enroll", "application/json", opening, http.StatusCreated), &phone); err != nil {
 		t.Fatal(err)
 	}
-	caps := []wire.Capability{wire.Tree, wire.Touch, wire.Text, wire.Apps, wire.Browser, wire.MultiTouch}
-	phonePost(t, f.origin, phone.Token, "/companion/heartbeat", "application/json", []byte(wire.Marshal(map[string]any{"present_session": "", "capabilities": caps})), http.StatusOK)
+	controlCaps := []wire.Capability{wire.Tree, wire.Touch, wire.Text, wire.Apps, wire.Browser, wire.MultiTouch}
+	phonePost(t, f.origin, phone.Token, "/companion/heartbeat", "application/json", []byte(wire.Marshal(map[string]any{"present_session": "", "capabilities": controlCaps})), http.StatusOK)
+	caps := append(controlCaps, wire.Screen)
 	session := request[wire.Session](t, f.agent, http.MethodPost, "/v1/sessions", wire.StartSession{
 		DeviceID: phone.DeviceID, Purpose: "Exercise approved companion controls", Capabilities: caps,
 	})
@@ -536,6 +537,34 @@ func TestCompanionApprovedControlChannelSupportsAppsTreeTouchTextAndBrowser(t *t
 	browsers := wait(done, "browser contexts")
 	if len(browsers.Contexts) != 1 || browsers.Contexts[0].ID != "com.android.chrome" {
 		t.Fatalf("browser contexts were not returned: %+v", browsers.Contexts)
+	}
+
+	var picture bytes.Buffer
+	if err := jpeg.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 50, 100)), nil); err != nil {
+		t.Fatal(err)
+	}
+	framePath := "/companion/sessions/" + session.ID + "/frame"
+	phonePost(t, f.origin, phone.Token, framePath, "image/jpeg", picture.Bytes(), http.StatusNoContent)
+	done = startOperation(wire.Operation{Kind: "computer", Computer: &wire.ComputerRequest{Actions: []wire.ComputerAction{}}})
+	before := wait(done, "initial computer screenshot").Observation
+	done = startOperation(wire.Operation{Kind: "computer", Computer: &wire.ComputerRequest{
+		Frame:   &wire.ComputerFrame{FrameID: before.FrameID, Viewport: wire.Viewport{Width: before.Width, Height: before.Height}},
+		Actions: []wire.ComputerAction{{Type: "double_click", PixelPoint: wire.PixelPoint{X: new(10), Y: new(20)}}},
+	}})
+	gesture := readCommand("act")
+	if action := gesture.Dispatch.Operation.Action; action.Type != "double_tap" || action.Viewport.Width != 50 || action.FrameID != before.FrameID {
+		t.Fatalf("incorrect companion action: %+v", action)
+	}
+	respond(gesture, wire.Result{})
+	select {
+	case early := <-done:
+		t.Fatalf("returned before the phone uploaded a new screenshot: %+v", early)
+	case <-time.After(150 * time.Millisecond):
+	}
+	phonePost(t, f.origin, phone.Token, framePath, "image/jpeg", picture.Bytes(), http.StatusNoContent)
+	after := wait(done, "computer screenshot after gesture").Observation
+	if after.FrameID == before.FrameID || !after.CapturedAt.After(before.CapturedAt) {
+		t.Fatalf("companion reused pre-action frame: %+v", after)
 	}
 }
 

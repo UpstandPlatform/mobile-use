@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { cn } from "@/lib/utils"
 
 const links = [
+  { label: "Demo", href: "#demo" },
   { label: "Workflow", href: "#how-it-works" },
   { label: "Capabilities", href: "#capabilities" },
   { label: "Quickstart", href: "#start" },

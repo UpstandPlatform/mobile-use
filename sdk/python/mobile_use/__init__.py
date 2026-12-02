@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -45,8 +46,19 @@ class Client:
         return self._request("GET", self._session_path(session_id))
 
     def operate(self, session_id: str, operation: dict) -> dict:
-        timeout = 24 if operation.get("kind") in ("app_install", "app_reset") else 15
+        timeout = 24 if operation.get("kind") in ("app_install", "app_reset", "computer") else 15
         return self._request("POST", self._session_path(session_id) + "/operations", operation, timeout=timeout)
+
+    def computer(self, session_id: str, actions: list[dict], *,
+                 frame: dict | None = None, tree: bool = False,
+                 operation_id: str | None = None) -> dict:
+        """Execute one ordered action batch and return its final observation."""
+        request = {"actions": actions, "tree": tree}
+        if frame is not None:
+            request["frame"] = {key: frame[key] for key in ("frame_id", "width", "height")}
+        return self.operate(session_id, {
+            "kind": "computer", "id": operation_id or uuid4().hex, "computer": request,
+        })
 
     def end(self, session_id: str) -> dict:
         return self._request("POST", self._session_path(session_id) + "/end")

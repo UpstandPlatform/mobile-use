@@ -315,12 +315,48 @@ components:
         scrollable: {type: boolean}
         protected: {type: boolean}
         focused: {type: boolean}
+    ComputerFrame:
+      type: object
+      additionalProperties: false
+      required: [frame_id, width, height]
+      properties:
+        frame_id: {type: string}
+        width: {type: integer, minimum: 1, maximum: 10000}
+        height: {type: integer, minimum: 1, maximum: 10000}
+    ComputerAction:
+      type: object
+      additionalProperties: false
+      required: [type]
+      description: >
+        Use screenshot pixels with the origin at the top left. Click and double_click require x and y,
+        drag requires a path, scroll requires x, y, scroll_x and scroll_y, keypress requires one key,
+        and type requires text. Wait gives the UI one second to settle. Touchscreens do not support hover or mouse modifiers.
+      properties:
+        type: {enum: [click, double_click, drag, move, scroll, keypress, type, wait, screenshot]}
+        x: {type: integer, minimum: 0}
+        y: {type: integer, minimum: 0}
+        button: {type: string, enum: [left]}
+        keys: {type: array, maxItems: 1, items: {type: string}}
+        scroll_x: {type: integer, minimum: -10000, maximum: 10000}
+        scroll_y: {type: integer, minimum: -10000, maximum: 10000}
+        text: {type: string, minLength: 1, maxLength: 4096}
+        path:
+          type: array
+          minItems: 2
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [x, y]
+            properties:
+              x: {type: integer, minimum: 0}
+              y: {type: integer, minimum: 0}
     Operation:
       type: object
       required: [kind]
       properties:
         id: {type: string, description: Supply a unique ID when dispatching a mutation or requesting a sensor.}
-        kind: {enum: [observe, act, apps_list, app_launch, app_terminate, app_install, app_reset, browser_contexts, browser_observe, browser_act, sensor_request, sensor_status, artifact_get]}
+        kind: {enum: [computer, observe, act, apps_list, app_launch, app_terminate, app_install, app_reset, browser_contexts, browser_observe, browser_act, sensor_request, sensor_status, artifact_get]}
         app_id: {type: string}
         maintenance:
           type: object
@@ -328,6 +364,14 @@ components:
           properties:
             artifact_id: {type: string}
             confirm: {type: string, description: The operation verb and catalog ID separated by one space.}
+        computer:
+          type: object
+          additionalProperties: false
+          required: [actions]
+          properties:
+            actions: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/ComputerAction'}}
+            frame: {$ref: '#/components/schemas/ComputerFrame'}
+            tree: {type: boolean}
         observe:
           type: object
           properties:
@@ -379,6 +423,12 @@ components:
       properties:
         id: {type: string}
         state: {enum: [succeeded, failed, executing, outcome_unknown]}
+        computer:
+          type: object
+          required: [completed]
+          properties:
+            completed: {type: integer, minimum: 0, maximum: 8}
+            failed_index: {type: integer, minimum: 0, maximum: 7}
         observation:
           type: object
           properties:

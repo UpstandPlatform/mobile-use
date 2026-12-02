@@ -37,6 +37,23 @@ func New(endpoint, token string) (*Client, error) {
 }
 
 func (c *Client) Request(ctx context.Context, method, path string, input, output any) error {
+	return c.request(ctx, method, path, input, output, c.http.Timeout)
+}
+
+func (c *Client) Operation(ctx context.Context, session string, op wire.Operation) (wire.Result, error) {
+	var result wire.Result
+	if !wire.ValidID(session) {
+		return result, wire.ErrNotFound
+	}
+	timeout := c.http.Timeout
+	if op.Kind == "computer" {
+		timeout = wire.ComputerTimeout + 4*time.Second
+	}
+	err := c.request(ctx, "POST", "/v1/sessions/"+session+"/operations", op, &result, timeout)
+	return result, err
+}
+
+func (c *Client) request(ctx context.Context, method, path string, input, output any, timeout time.Duration) error {
 	if !strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "//") {
 		return fmt.Errorf("invalid API path")
 	}
@@ -52,7 +69,9 @@ func (c *Client) Request(ctx context.Context, method, path string, input, output
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	response, err := c.http.Do(req)
+	httpClient := *c.http
+	httpClient.Timeout = timeout
+	response, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}

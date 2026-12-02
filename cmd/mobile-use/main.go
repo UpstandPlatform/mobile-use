@@ -60,6 +60,8 @@ func run(ctx context.Context, args []string) error {
 		return cmdEnroll(ctx, args[1:])
 	case "sessions":
 		return cmdSessions(ctx, args[1:])
+	case "computer":
+		return cmdComputer(ctx, args[1:])
 	case "mcp":
 		api, err := newClient(false)
 		if err != nil {
@@ -110,6 +112,7 @@ Devices & sessions:
   mobile-use sessions                   List or approve/deny/end device sessions
 
 Agents & MCP:
+  mobile-use computer --help            Start an approved session, run screenshot/action batches, or end it
   mobile-use mcp                        Serve MCP over stdio (for Codex, Claude Code, Cursor, etc.)
   mobile-use mcp-config                 Print ready-to-paste Codex, Claude, and Cursor MCP commands
   mobile-use remote set|show|clear      Configure a remote HTTPS mobile-use server

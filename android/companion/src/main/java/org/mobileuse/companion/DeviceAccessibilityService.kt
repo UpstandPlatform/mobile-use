@@ -81,6 +81,16 @@ internal class DeviceAccessibilityService : AccessibilityService() {
         val outcome = onMain {
             ensureUnlocked()
             val type = action.optString("type")
+            action.optJSONObject("viewport")?.let { viewport ->
+                val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+                val expectedWidth = viewport.getInt("width")
+                val expectedHeight = viewport.getInt("height")
+                val actualRatio = bounds.width().toDouble() / bounds.height()
+                val expectedRatio = expectedWidth.toDouble() / expectedHeight
+                if (kotlin.math.abs(actualRatio / expectedRatio - 1.0) > 0.03) {
+                    throw ControlFault("STALE_REFERENCE", "The shared screen no longer matches the phone display. Observe the full phone screen again.")
+                }
+            }
             val nodeId = action.optString("node_id")
             if (nodeId.isNotEmpty()) {
                 val current = snapshot()
@@ -220,14 +230,31 @@ internal class DeviceAccessibilityService : AccessibilityService() {
             }
         }
         if (paths.isEmpty() || paths.size > 5) throw ControlFault("INVALID_ACTION", "Send one to five gesture paths.")
-        val duration = action.optInt("duration_ms", 350).coerceIn(1, 3000)
+        val type = action.optString("type")
+        val defaultDuration = when (type) {
+            "tap", "double_tap", "two_finger_tap" -> 55
+            "long_press" -> 650
+            "fling" -> 120
+            else -> 350
+        }
+        val duration = action.optInt("duration_ms", defaultDuration).coerceIn(1, 3000).toLong()
+        val waypoints = action.optJSONArray("waypoints")
         val builder = GestureDescription.Builder()
         paths.forEach { (start, end) ->
             val p = Path().apply {
                 moveTo((start.first * width).toFloat(), (start.second * height).toFloat())
+                if (waypoints != null) {
+                    for (index in 0 until waypoints.length()) {
+                        val (x, y) = waypoints.getJSONObject(index).point()
+                        lineTo((x * width).toFloat(), (y * height).toFloat())
+                    }
+                }
                 lineTo((end.first * width).toFloat(), (end.second * height).toFloat())
             }
-            builder.addStroke(GestureDescription.StrokeDescription(p, 0, duration.toLong()))
+            builder.addStroke(GestureDescription.StrokeDescription(p, 0, duration))
+            if (type == "double_tap") {
+                builder.addStroke(GestureDescription.StrokeDescription(p, duration + 65, duration))
+            }
         }
         val ticket = GestureTicket(CountDownLatch(1))
         val accepted = dispatchGesture(builder.build(), object : GestureResultCallback() {

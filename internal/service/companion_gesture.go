@@ -28,6 +28,7 @@ type pointerGesturePayload struct {
 	Gesture    string           `json:"gesture"`
 	DurationMS int              `json:"duration_ms"`
 	Paths      []wire.TouchPath `json:"paths"`
+	Waypoints  []wire.Point     `json:"waypoints,omitempty"`
 }
 
 // GestureConsoleRoutes exposes an owner-managed link between the screen-sharing
@@ -171,24 +172,6 @@ func (c *Companion) PublishGesture(ctx context.Context, target store.Target, act
 			return
 		}
 	}
-	if target.Connector == phoneConnector(target.Device) {
-		c.mu.Lock()
-		if frame, ok := c.controlFrames[target.Device][action.FrameID]; ok {
-			if action.NodeID != "" && frame.width > 0 && frame.height > 0 {
-				if node, exists := frame.nodes[action.NodeID]; exists {
-					paths = []wire.TouchPath{{
-						Start: wire.Point{X: (float64(node.Bounds.X) + float64(node.Bounds.Width)/2) / float64(frame.width), Y: (float64(node.Bounds.Y) + float64(node.Bounds.Height)/2) / float64(frame.height)},
-						End:   wire.Point{X: (float64(node.Bounds.X) + float64(node.Bounds.Width)/2) / float64(frame.width), Y: (float64(node.Bounds.Y) + float64(node.Bounds.Height)/2) / float64(frame.height)},
-					}}
-				}
-			}
-			delete(c.controlFrames[target.Device], action.FrameID)
-			if len(c.controlFrames[target.Device]) == 0 {
-				delete(c.controlFrames, target.Device)
-			}
-		}
-		c.mu.Unlock()
-	}
 	if len(paths) == 0 || len(paths) > 5 {
 		return
 	}
@@ -198,7 +181,7 @@ func (c *Companion) PublishGesture(ctx context.Context, target store.Target, act
 	}
 	duration = min(duration, 2000)
 	payload, err := json.Marshal(pointerGesturePayload{
-		Type: "gesture", Gesture: action.Type, DurationMS: duration, Paths: paths,
+		Type: "gesture", Gesture: action.Type, DurationMS: duration, Paths: paths, Waypoints: action.Waypoints,
 	})
 	if err != nil {
 		return

@@ -70,9 +70,10 @@ type worker struct {
 }
 
 type frame struct {
-	at      time.Time
-	display Display
-	nodes   map[string]wire.Rect
+	at       time.Time
+	display  Display
+	viewport wire.Viewport
+	nodes    map[string]wire.Rect
 }
 
 func New(workspace, id string, backends ...Backend) *Manager {
@@ -355,12 +356,14 @@ func (w *worker) observe(ctx context.Context, driver Driver, request wire.Observ
 			}
 		}
 	}
+	var viewport wire.Viewport
 	if request.Screen {
 		shot, err := driver.Screenshot(ctx)
 		if err != nil || shot == nil || len(shot.Data) > 8<<20 {
 			obs.Partial = append(obs.Partial, "Screenshot unavailable")
 		} else {
 			obs.Image = shot
+			viewport.Width, viewport.Height, _ = ImageDimensions(shot.Data)
 		}
 	}
 	if len(obs.Partial) > 0 && obs.Image == nil && len(obs.Nodes) == 0 {
@@ -383,7 +386,7 @@ func (w *worker) observe(ctx context.Context, driver Driver, request wire.Observ
 			delete(w.frames, id)
 		}
 	}
-	w.frames[obs.FrameID] = frame{at: at, display: display, nodes: nodes}
+	w.frames[obs.FrameID] = frame{at: at, display: display, viewport: viewport, nodes: nodes}
 	return obs, nil
 }
 
@@ -424,7 +427,7 @@ func (w *worker) action(ctx context.Context, driver Driver, action wire.Action) 
 	w.mu.Lock()
 	old, ok := w.frames[action.FrameID]
 	w.mu.Unlock()
-	if !ok || time.Since(old.at) > 15*time.Second {
+	if !ok || time.Since(old.at) > 15*time.Second || action.Viewport != nil && old.viewport != *action.Viewport {
 		return wire.ErrStale
 	}
 	display, err := unlocked(ctx, driver)

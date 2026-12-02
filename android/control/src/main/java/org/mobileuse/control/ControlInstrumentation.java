@@ -36,7 +36,8 @@ public final class ControlInstrumentation extends Instrumentation {
             result = switch (request.getString("type")) {
                 case "capabilities" -> "touch_paths_v1";
                 case "type" -> type(automation, request.getString("text"), request.getString("app_id"));
-                case "touches" -> touches(automation, request);
+                case "touches" -> touches(automation, request, false);
+                case "drag_path" -> touches(automation, request, true);
                 case "pinch" -> pinch(automation, request);
                 default -> "unsupported";
             };
@@ -132,24 +133,31 @@ public final class ControlInstrumentation extends Instrumentation {
         }
     }
 
-    private static String touches(UiAutomation automation, JSONObject request) throws JSONException {
+    private static String touches(UiAutomation automation, JSONObject request, boolean drag) throws JSONException {
         JSONArray paths = request.getJSONArray("paths");
         int count = paths.length();
-        if (count < 2 || count > 5) return "unsupported";
-        float[][] starts = new float[count][2];
-        float[][] ends = new float[count][2];
+        if (drag ? count != 1 : count < 2 || count > 5) return "unsupported";
+        float[][][] coordinates = new float[count][][];
+        float[][] starts = new float[count][];
+        float[][] ends = new float[count][];
         for (int finger = 0; finger < count; finger++) {
             JSONArray path = paths.getJSONArray(finger);
-            if (path.length() != 2) throw new IllegalArgumentException("Invalid touch path");
-            for (int axis = 0; axis < 2; axis++) {
-                double start = path.getJSONArray(0).getDouble(axis);
-                double end = path.getJSONArray(1).getDouble(axis);
-                if (!Double.isFinite(start) || !Double.isFinite(end) || start < 0 || end < 0 || start > 10000 || end > 10000) {
-                    throw new IllegalArgumentException("Invalid touch coordinates");
+            int length = path.length();
+            if (length < 2 || length > (drag ? 100 : 2)) throw new IllegalArgumentException("Invalid touch path");
+            coordinates[finger] = new float[length][2];
+            for (int index = 0; index < length; index++) {
+                JSONArray point = path.getJSONArray(index);
+                if (point.length() != 2) throw new IllegalArgumentException("Invalid touch point");
+                for (int axis = 0; axis < 2; axis++) {
+                    double value = point.getDouble(axis);
+                    if (!Double.isFinite(value) || value < 0 || value > 10000) {
+                        throw new IllegalArgumentException("Invalid touch coordinates");
+                    }
+                    coordinates[finger][index][axis] = (float) value;
                 }
-                starts[finger][axis] = (float) start;
-                ends[finger][axis] = (float) end;
             }
+            starts[finger] = coordinates[finger][0];
+            ends[finger] = coordinates[finger][length - 1];
         }
         int duration = Math.min(3000, Math.max(80, request.optInt("duration_ms", 350)));
         long down = SystemClock.uptimeMillis();
@@ -163,11 +171,12 @@ public final class ControlInstrumentation extends Instrumentation {
                 if (!event(automation, down, action, finger + 1, starts)) return "unknown";
                 activePointers++;
             }
-            for (int elapsed = 0; elapsed < duration; elapsed += 16) {
-                float fraction = (float) elapsed / duration;
-                float[][] intermediate = interpolate(starts, ends, fraction);
+            if (drag) SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout());
+            int samples = Math.max(duration / 16, coordinates[0].length - 1);
+            for (int index = 1; index < samples; index++) {
+                SystemClock.sleep((long) duration * index / samples - (long) duration * (index - 1) / samples);
+                float[][] intermediate = interpolate(coordinates, (float) index / samples);
                 if (!event(automation, down, MotionEvent.ACTION_MOVE, activePointers, intermediate)) return "unknown";
-                SystemClock.sleep(16);
             }
             if (!event(automation, down, MotionEvent.ACTION_MOVE, activePointers, ends)) return "unknown";
             for (int finger = count - 1; finger > 0; finger--) {
@@ -182,11 +191,14 @@ public final class ControlInstrumentation extends Instrumentation {
         }
     }
 
-    private static float[][] interpolate(float[][] starts, float[][] ends, float fraction) {
-        float[][] result = new float[starts.length][2];
-        for (int finger = 0; finger < starts.length; finger++) {
+    private static float[][] interpolate(float[][][] paths, float fraction) {
+        float[][] result = new float[paths.length][2];
+        for (int finger = 0; finger < paths.length; finger++) {
+            float[][] path = paths[finger];
+            float position = fraction * (path.length - 1);
+            int start = Math.min((int) position, path.length - 2);
             for (int axis = 0; axis < 2; axis++) {
-                result[finger][axis] = starts[finger][axis] + fraction * (ends[finger][axis] - starts[finger][axis]);
+                result[finger][axis] = path[start][axis] + (position - start) * (path[start + 1][axis] - path[start][axis]);
             }
         }
         return result;

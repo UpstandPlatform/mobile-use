@@ -13,10 +13,18 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import org.json.JSONObject
-import kotlin.math.min
 
 internal data class PointerPoint(val x: Float, val y: Float)
-internal data class PointerPath(val start: PointerPoint, val end: PointerPoint)
+internal data class PointerPath(val points: List<PointerPoint>) {
+    fun at(progress: Float): PointerPoint {
+        val position = progress.coerceIn(0f, 1f) * points.lastIndex
+        val index = position.toInt().coerceAtMost(points.lastIndex - 1)
+        val fraction = position - index
+        val start = points[index]
+        val end = points[index + 1]
+        return PointerPoint(start.x + (end.x - start.x) * fraction, start.y + (end.y - start.y) * fraction)
+    }
+}
 internal data class PointerGesture(val type: String, val durationMs: Int, val paths: List<PointerPath>)
 
 internal object GesturePointerSettings {
@@ -38,11 +46,18 @@ internal fun parsePointerGesture(value: JSONObject): PointerGesture? {
     }
     val rawPaths = value.optJSONArray("paths") ?: return null
     if (rawPaths.length() !in 1..5) return null
+    val rawWaypoints = value.optJSONArray("waypoints")
+    val waypoints = if (rawWaypoints == null) emptyList() else {
+        if (type != "drag" || rawPaths.length() != 1 || rawWaypoints.length() > 98) return null
+        (0 until rawWaypoints.length()).map { index ->
+            rawWaypoints.optJSONObject(index)?.toPointerPoint() ?: return null
+        }
+    }
     val paths = (0 until rawPaths.length()).map { index ->
         val raw = rawPaths.optJSONObject(index) ?: return null
         val start = raw.optJSONObject("start")?.toPointerPoint() ?: return null
         val end = raw.optJSONObject("end")?.toPointerPoint() ?: return null
-        PointerPath(start, end)
+        PointerPath(listOf(start) + waypoints + end)
     }
     val duration = value.optInt("duration_ms", 350).coerceIn(1, 2000)
     return PointerGesture(type, duration, paths)
@@ -112,10 +127,7 @@ internal class GesturePointerOverlay(context: Context) {
 }
 
 private data class AnimatedPath(
-    val startX: Float,
-    val startY: Float,
-    val endX: Float,
-    val endY: Float,
+    val path: PointerPath,
     val beganAt: Long,
     val durationMs: Long,
     val color: Int,
@@ -143,7 +155,7 @@ private class PointerView(context: Context) : View(context) {
         ripples.clear()
         gesture.paths.forEachIndexed { index, path ->
             paths += AnimatedPath(
-                path.start.x, path.start.y, path.end.x, path.end.y,
+                path,
                 now, gesture.durationMs.toLong(), colors[index % colors.size],
                 gesture.type in setOf("tap", "double_tap", "two_finger_tap"),
             )
@@ -164,15 +176,15 @@ private class PointerView(context: Context) : View(context) {
         val remaining = mutableListOf<AnimatedPath>()
         paths.forEach { item ->
             val progress = ((now - item.beganAt).toFloat() / item.durationMs).coerceIn(0f, 1f)
-            val x = (item.startX + (item.endX - item.startX) * progress) * width
-            val y = (item.startY + (item.endY - item.startY) * progress) * height
-            val startX = item.startX * width
-            val startY = item.startY * height
-            drawTrail(canvas, item, startX, startY, x, y, progress)
+            val position = item.path.at(progress)
+            val x = position.x * width
+            val y = position.y * height
+            drawTrail(canvas, item, x, y, progress)
             drawCursor(canvas, x, y, item.color, progress)
             if (item.tap && progress >= 1f) {
-                if (ripples.none { it.first.x == item.endX && it.first.y == item.endY && it.second == item.beganAt }) {
-                    ripples += PointerPoint(item.endX, item.endY) to (item.beganAt + item.durationMs)
+                val startedAt = item.beganAt + item.durationMs
+                if (ripples.none { it.first == position && it.second == startedAt }) {
+                    ripples += position to startedAt
                 }
             }
             if (now < item.beganAt + item.durationMs + if (item.tap) 420 else 180) remaining += item
@@ -183,10 +195,15 @@ private class PointerView(context: Context) : View(context) {
         if (paths.isNotEmpty() || ripples.isNotEmpty()) postInvalidateOnAnimation()
     }
 
-    private fun drawTrail(canvas: Canvas, item: AnimatedPath, startX: Float, startY: Float, x: Float, y: Float, progress: Float) {
-        if (progress < 0.02f || startX == x && startY == y) return
+    private fun drawTrail(canvas: Canvas, item: AnimatedPath, x: Float, y: Float, progress: Float) {
+        val points = item.path.points
+        if (progress < 0.02f || points.size == 2 && points.first() == points.last()) return
         trail.reset()
-        trail.moveTo(startX, startY)
+        trail.moveTo(points[0].x * width, points[0].y * height)
+        val passed = (progress * points.lastIndex).toInt()
+        for (index in 1..passed) {
+            trail.lineTo(points[index].x * width, points[index].y * height)
+        }
         trail.lineTo(x, y)
         stroke.color = item.color
         stroke.alpha = 48

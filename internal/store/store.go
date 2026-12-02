@@ -143,6 +143,18 @@ func (s *Store) migrate(ctx context.Context) error {
 			if _, err := tx.ExecContext(ctx, s.query("INSERT INTO mobile_use_schema_migrations(version) VALUES (?) ON CONFLICT DO NOTHING"), 4); err != nil {
 				return err
 			}
+			current = 4
+		}
+		if current < 5 {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE operations ADD COLUMN kind TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS operations_active_session ON operations(workspace, session_id, updated_at) WHERE state = 'executing'"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, s.query("INSERT INTO mobile_use_schema_migrations(version) VALUES (?) ON CONFLICT DO NOTHING"), 5); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -924,6 +936,8 @@ func (s *Store) BeginOperation(ctx context.Context, actor wire.Actor, id string,
 	budget := ConnectorTTL
 	if op.IsAppMaintenance() {
 		budget = wire.AppMaintenanceTimeout
+	} else if op.Kind == "computer" {
+		budget = wire.ComputerTimeout
 	}
 	err = s.scoped(ctx, actor.Workspace, func(tx *sql.Tx) error {
 		initial, err := s.sessionTx(ctx, tx, actor.Workspace, id)
@@ -973,8 +987,8 @@ func (s *Store) BeginOperation(ctx context.Context, actor wire.Actor, id string,
 				return wire.ErrForbidden
 			}
 		}
-		result, err := tx.ExecContext(ctx, s.query(`INSERT INTO operations(workspace, id, session_id, actor, digest, state, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace, id) DO NOTHING`), actor.Workspace, op.ID, id, actor.Subject, digest, wire.Executing, now.UnixMilli())
+		result, err := tx.ExecContext(ctx, s.query(`INSERT INTO operations(workspace, id, session_id, actor, digest, state, updated_at, kind)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace, id) DO NOTHING`), actor.Workspace, op.ID, id, actor.Subject, digest, wire.Executing, now.UnixMilli(), op.Kind)
 		if err != nil {
 			return err
 		}
@@ -1001,11 +1015,25 @@ func (s *Store) BeginOperation(ctx context.Context, actor wire.Actor, id string,
 			}
 			return nil
 		}
+		// Admission holds the device row lock, so another request cannot enter
+		// between this check and the insertion that reserves the batch.
+		var overlapping int
+		err = tx.QueryRowContext(ctx, s.query(`SELECT COUNT(*) FROM operations
+			WHERE workspace = ? AND session_id = ? AND id <> ? AND state = 'executing'
+			AND (kind = 'computer' OR ? = 'computer')
+			AND updated_at >= CASE WHEN kind IN ('computer','app_install','app_reset','') THEN ? ELSE ? END`),
+			actor.Workspace, id, op.ID, op.Kind, now.Add(-wire.ComputerTimeout).UnixMilli(), now.Add(-ConnectorTTL).UnixMilli()).Scan(&overlapping)
+		if err != nil {
+			return err
+		}
+		if overlapping != 0 {
+			return wire.Error("OPERATION_IN_PROGRESS", "Wait for the current device operation to finish.", 409)
+		}
 		deadline := minTime(now.Add(budget), session.ExpiresAt)
 		if session.Profile == wire.Personal {
 			deadline = minTime(deadline, session.OwnerPresentUntil)
 		}
-		if !op.IsAppMaintenance() {
+		if !op.IsAppMaintenance() && op.Kind != "computer" {
 			deadline = minTime(deadline, d.until)
 		}
 		ticket.Target = Target{actor.Workspace, d.Connector, d.ID, session.ID, session.Generation}

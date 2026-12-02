@@ -174,14 +174,15 @@ type StartSession struct {
 }
 
 type Operation struct {
-	ID          string          `json:"id"`
-	Kind        string          `json:"kind"`
-	Observe     *ObserveRequest `json:"observe,omitempty"`
-	Action      *Action         `json:"action,omitempty"`
-	Browser     *BrowserRequest `json:"browser,omitempty"`
-	AppID       string          `json:"app_id,omitempty"`
-	Sensor      *SensorRequest  `json:"sensor,omitempty"`
-	Maintenance *Maintenance    `json:"maintenance,omitempty"`
+	ID          string           `json:"id"`
+	Kind        string           `json:"kind"`
+	Observe     *ObserveRequest  `json:"observe,omitempty"`
+	Action      *Action          `json:"action,omitempty"`
+	Browser     *BrowserRequest  `json:"browser,omitempty"`
+	AppID       string           `json:"app_id,omitempty"`
+	Sensor      *SensorRequest   `json:"sensor,omitempty"`
+	Maintenance *Maintenance     `json:"maintenance,omitempty"`
+	Computer    *ComputerRequest `json:"computer,omitempty"`
 }
 
 type Maintenance struct {
@@ -209,6 +210,7 @@ type ObserveRequest struct {
 	Tree      bool   `json:"tree"`
 	WaitFor   string `json:"wait_for,omitempty"`
 	TimeoutMS int    `json:"timeout_ms,omitempty"`
+	Fresh     bool   `json:"fresh,omitempty"`
 }
 
 type Point struct {
@@ -218,6 +220,8 @@ type Point struct {
 
 type Action struct {
 	Type        string      `json:"type"`
+	Viewport    *Viewport   `json:"viewport,omitempty"`
+	Waypoints   []Point     `json:"waypoints,omitempty"`
 	FrameID     string      `json:"frame_id,omitempty"`
 	NodeID      string      `json:"node_id,omitempty"`
 	Point       *Point      `json:"point,omitempty"`
@@ -258,6 +262,14 @@ func (a Action) GesturePaths() []TouchPath {
 		paths = append(paths, TouchPath{Start: *a.SecondPoint, End: secondEnd})
 	}
 	return paths
+}
+
+// DragPoints returns the full continuous path for a coordinate drag.
+func (a Action) DragPoints() []Point {
+	points := make([]Point, 0, len(a.Waypoints)+2)
+	points = append(points, *a.Point)
+	points = append(points, a.Waypoints...)
+	return append(points, *a.End)
 }
 
 type BrowserRequest struct {
@@ -349,16 +361,17 @@ type AppInfo struct {
 }
 
 type Result struct {
-	ID            string           `json:"id"`
-	State         string           `json:"state"`
-	Observation   *Observation     `json:"observation,omitempty"`
-	Apps          []string         `json:"apps,omitempty"`
-	InstalledApps []AppInfo        `json:"installed_apps,omitempty"`
-	Contexts      []BrowserContext `json:"contexts,omitempty"`
-	Page          *BrowserPage     `json:"page,omitempty"`
-	Fault         *Fault           `json:"error,omitempty"`
-	Sensor        *SensorStatus    `json:"sensor,omitempty"`
-	Artifact      *Image           `json:"artifact,omitempty"`
+	ID            string            `json:"id"`
+	Computer      *ComputerProgress `json:"computer,omitempty"`
+	State         string            `json:"state"`
+	Observation   *Observation      `json:"observation,omitempty"`
+	Apps          []string          `json:"apps,omitempty"`
+	InstalledApps []AppInfo         `json:"installed_apps,omitempty"`
+	Contexts      []BrowserContext  `json:"contexts,omitempty"`
+	Page          *BrowserPage      `json:"page,omitempty"`
+	Fault         *Fault            `json:"error,omitempty"`
+	Sensor        *SensorStatus     `json:"sensor,omitempty"`
+	Artifact      *Image            `json:"artifact,omitempty"`
 }
 
 const (
@@ -433,6 +446,8 @@ func (op Operation) Required() ([]Capability, error) {
 		return nil, invalid
 	}
 	switch op.Kind {
+	case "computer":
+		return op.Computer.required(op.ID)
 	case "observe":
 		if op.Observe == nil || !op.Observe.Screen && !op.Observe.Tree || op.Observe.TimeoutMS < 0 || op.Observe.TimeoutMS > 8000 || len(op.Observe.WaitFor) > 128 {
 			return nil, invalid
@@ -447,8 +462,18 @@ func (op Operation) Required() ([]Capability, error) {
 		return caps, nil
 	case "act":
 		a := op.Action
-		if a == nil || a.DurationMS < 0 || a.DurationMS > 3000 {
+		if a == nil || a.DurationMS < 0 || a.DurationMS > 3000 || a.Viewport != nil && !a.Viewport.valid() {
 			return nil, invalid
+		}
+		if len(a.Waypoints) > 0 {
+			if a.Type != "drag" || !a.Point.valid() || !a.End.valid() || len(a.Waypoints) > 98 {
+				return nil, invalid
+			}
+			for _, point := range a.Waypoints {
+				if !point.valid() {
+					return nil, invalid
+				}
+			}
 		}
 		validNodeTarget := func() bool {
 			return ValidID(a.FrameID) && a.NodeID != "" && ValidID(a.NodeID) && a.Point == nil && a.End == nil &&
@@ -513,11 +538,7 @@ func (op Operation) Required() ([]Capability, error) {
 			}
 			return []Capability{Text}, nil
 		case "key":
-			if !ValidID(a.FrameID) || !slices.Contains([]string{
-				"home", "back", "overview", "enter", "backspace", "tab", "escape", "menu",
-				"dpad_up", "dpad_down", "dpad_left", "dpad_right", "volume_up", "volume_down", "volume_mute",
-				"notification_shade", "quick_settings",
-			}, a.Key) {
+			if !ValidID(a.FrameID) || !slices.Contains(navigationKeys, a.Key) {
 				return nil, invalid
 			}
 			return []Capability{Touch}, nil

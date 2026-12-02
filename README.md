@@ -65,6 +65,8 @@ flowchart LR
 
 ## Connect an AI Agent (Codex, Claude, Cursor)
 
+Use `computer_use` over MCP, `mobile-use computer` in the terminal, or the Python and TypeScript drivers for an observe → act → verify loop. See the [computer-use guide](docs/computer-use.md) for screenshot coordinates, batches, and OpenAI SDK integration.
+
 Open **MCP & Agents** in the desktop console or run `./mobile-use mcp-config` to print exact `stdio` commands for your environment:
 
 ```sh

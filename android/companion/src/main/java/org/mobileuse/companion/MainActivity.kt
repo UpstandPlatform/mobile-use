@@ -17,6 +17,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,6 +49,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val DIRECT_SCREEN_REQUEST_PREFIX = "direct-screen:"
+private const val DIRECT_SENSOR_REQUEST_PREFIX = "direct_sensor_"
+
 class MainActivity : ComponentActivity() {
     private companion object {
         const val STATE_PROJECTION = "pending.projection"
@@ -59,6 +63,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var store: PairingStore
+    private lateinit var directAccessStore: DirectAccessStore
     private lateinit var lanDiscovery: LanDiscovery
     private var pairing by mutableStateOf<Pairing?>(null)
     private var status by mutableStateOf(Heartbeat(emptyList(), emptyList()))
@@ -87,9 +92,18 @@ class MainActivity : ComponentActivity() {
         projectionId = null
         val approval = result.data
         if (result.resultCode == Activity.RESULT_OK && approval != null) {
-            runCatching { ScreenShareService.start(this, id, result.resultCode, approval) }
-                .onFailure { message = "Screen sharing could not start." }
-        } else { message = "Screen sharing was declined." }
+            runCatching {
+                if (id.startsWith(DIRECT_SCREEN_REQUEST_PREFIX)) {
+                    DirectScreenShareService.start(this, id.removePrefix(DIRECT_SCREEN_REQUEST_PREFIX), result.resultCode, approval)
+                } else ScreenShareService.start(this, id, result.resultCode, approval)
+            }.onFailure {
+                if (id.startsWith(DIRECT_SCREEN_REQUEST_PREFIX)) DirectScreenRuntime.deny(id.removePrefix(DIRECT_SCREEN_REQUEST_PREFIX))
+                message = "Screen sharing could not start."
+            }
+        } else {
+            if (id.startsWith(DIRECT_SCREEN_REQUEST_PREFIX)) DirectScreenRuntime.deny(id.removePrefix(DIRECT_SCREEN_REQUEST_PREFIX))
+            message = "Screen sharing was declined."
+        }
     }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { requestProjection() }
     private val backgroundNotificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -115,7 +129,9 @@ class MainActivity : ComponentActivity() {
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val request = micRequest ?: return@registerForActivityResult
         micRequest = null
-        if (!granted || !record(request)) resolveSensor { it.denySensor(request.id) }
+        if (granted && record(request)) return@registerForActivityResult
+        if (request.id.startsWith(DIRECT_SENSOR_REQUEST_PREFIX)) DirectSensorRuntime.deny(request.id, "Microphone permission was denied or the capture could not start.")
+        else resolveSensor { it.denySensor(request.id) }
     }
     private val liveSensorPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val (source, id) = livePermission ?: return@registerForActivityResult
@@ -134,6 +150,26 @@ class MainActivity : ComponentActivity() {
         photoRequest = null
         photoFile = null
         if (request == null) { file?.delete(); return@registerForActivityResult }
+        if (request.id.startsWith(DIRECT_SENSOR_REQUEST_PREFIX)) {
+            if (!approved || file == null) {
+                file?.delete()
+                DirectSensorRuntime.deny(request.id, "The phone owner cancelled the camera capture.")
+            } else {
+                lifecycleScope.launch {
+                    try {
+                        val bytes = withContext(Dispatchers.IO) { approvedPhoto(file) }
+                        DirectSensorRuntime.pending.value?.takeIf { it.id == request.id }?.let {
+                            DirectSensorRuntime.complete(it, bytes, "image/jpeg")
+                            message = "Approved camera photo is ready for the remote client."
+                        }
+                    } catch (_: Exception) {
+                        DirectSensorRuntime.deny(request.id, "The camera did not return a usable photo.")
+                        message = "The camera photo could not be prepared."
+                    } finally { file.delete() }
+                }
+            }
+            return@registerForActivityResult
+        }
         if (file == null) { resolveSensor { it.denySensor(request.id) }; return@registerForActivityResult }
         resolveSensor(cleanup = { file.delete() }) {
             if (approved) it.upload(request.id, approvedPhoto(file), "image/jpeg") else it.denySensor(request.id)
@@ -148,6 +184,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = true
         }
         store = PairingStore(this)
+        directAccessStore = DirectAccessStore(this)
         lanDiscovery = LanDiscovery(this)
         pairing = store.read()
         gesturePointerEnabled = GesturePointerSettings.enabled(this)
@@ -233,6 +270,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         BackgroundConnectionRuntime.activityVisible = true
+        DirectApiService.resumeIfEnabled(this)
         CompanionNotifications.clearScreenShareError(this)
         if (BackgroundConnectionSettings.enabled(this)) CompanionNotifications.clearPending(this)
     }
@@ -382,6 +420,14 @@ class MainActivity : ComponentActivity() {
         if (projectionId != null) projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     }
 
+    private fun requestDirectScreenShareApproval(requestId: String) {
+        if (requestId.isBlank() || DirectScreenRuntime.pendingRequest.value != requestId) return
+        projectionId = DIRECT_SCREEN_REQUEST_PREFIX + requestId
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else requestProjection()
+    }
+
     private fun share(id: String) {
         projectionId = id
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -420,6 +466,26 @@ class MainActivity : ComponentActivity() {
 
     /** Returns false when the clip could not start, so the caller can resolve the request. */
     private fun record(request: SensorRequest): Boolean {
+        if (request.id.startsWith(DIRECT_SENSOR_REQUEST_PREFIX)) {
+            if (busy) return false
+            val direct = DirectSensorRuntime.pending.value?.takeIf { it.id == request.id } ?: return false
+            busy = true
+            message = "Recording the approved microphone clip…"
+            micJob = lifecycleScope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) { microphoneClip(this@MainActivity, request.seconds) }
+                    DirectSensorRuntime.complete(direct, bytes, "audio/wav")
+                    message = "Approved microphone clip is ready for the remote client."
+                } catch (cancelled: CancellationException) {
+                    DirectSensorRuntime.deny(request.id, "Microphone capture was stopped.")
+                    throw cancelled
+                } catch (_: Exception) {
+                    DirectSensorRuntime.deny(request.id, "The microphone clip could not be recorded.")
+                    message = "The microphone clip could not be recorded."
+                } finally { busy = false }
+            }
+            return true
+        }
         val current = pairing ?: return false
         if (busy) return false
         busy = true
@@ -457,6 +523,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun denySensorWithNotice(requestId: String, notice: String) {
+        if (requestId.startsWith(DIRECT_SENSOR_REQUEST_PREFIX)) {
+            DirectSensorRuntime.deny(requestId, notice)
+            message = notice
+            return
+        }
         resolveSensor {
             it.denySensor(requestId)
             withContext(Dispatchers.Main) { message = notice }
@@ -550,7 +621,17 @@ class MainActivity : ComponentActivity() {
         val microphoneShare by SensorSharing.microphone.collectAsState()
         val sensorError by SensorSharing.error.collectAsState()
         val backgroundConnectionOn by BackgroundConnectionSettings.state.collectAsState()
+        val directApiState by DirectApiRuntime.state.collectAsState()
+        val directApiDetail by DirectApiRuntime.detail.collectAsState()
+        val directScreenRequest by DirectScreenRuntime.pendingRequest.collectAsState()
+        val directScreenActive by DirectScreenRuntime.active.collectAsState()
+        val directSensorRequest by DirectSensorRuntime.pending.collectAsState()
         val discoveredHosts by lanDiscovery.hosts.collectAsState()
+        var directAccessSnapshot by remember { mutableStateOf(directAccessStore.snapshot()) }
+        var tunnelTokenDraft by remember { mutableStateOf("") }
+        var revealedDirectKey by remember { mutableStateOf<String?>(null) }
+        var directAccessMessage by remember { mutableStateOf("") }
+        var confirmRevokeDirectKey by remember { mutableStateOf(false) }
         var origin by rememberSaveable { mutableStateOf("") }
         var code by remember { mutableStateOf("") }
         var manualMode by rememberSaveable { mutableStateOf("lan") }
@@ -559,6 +640,10 @@ class MainActivity : ComponentActivity() {
         var showManual by rememberSaveable { mutableStateOf(false) }
         var showAdvanced by rememberSaveable { mutableStateOf(false) }
         var confirmDisconnect by remember { mutableStateOf(false) }
+
+        LaunchedEffect(directApiState) {
+            directAccessSnapshot = directAccessStore.snapshot()
+        }
 
         val colors = if (isSystemInDarkTheme()) darkColorScheme(
             primary = Color(0xFFC1E49F),
@@ -604,6 +689,188 @@ class MainActivity : ComponentActivity() {
                             Text("Phone companion", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                         }
                     }
+
+                    ElevatedCard(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.elevatedCardColors(containerColor = colors.primaryContainer)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Direct remote API", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        when (directApiState) {
+                                            "online" -> "Tunnel process running · Cloudflare route availability is not verified by the phone."
+                                            "starting" -> "Starting the phone API and Cloudflare Tunnel."
+                                            "local_api_ready" -> "Phone API is running locally; add a tunnel token for Internet access."
+                                            "tunnel_error" -> directApiDetail ?: "Cloudflare Tunnel stopped. The phone API is still local."
+                                            "error" -> "Remote API could not start. Check the setup and Android notifications."
+                                            else -> "Off · the companion can host its API without a PC or workspace pairing."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = directAccessSnapshot.enabled,
+                                    enabled = directAccessSnapshot.keyId != null,
+                                    onCheckedChange = { enabled ->
+                                        runCatching { DirectApiService.setEnabled(this@MainActivity, enabled) }
+                                            .onSuccess { directAccessMessage = "" }
+                                            .onFailure { directAccessMessage = it.message ?: "Remote API settings could not be changed." }
+                                        directAccessSnapshot = directAccessStore.snapshot()
+                                    },
+                                )
+                            }
+                            Text(
+                                "The API binds only to phone loopback. Cloudflare Tunnel provides the public route; each API request still needs a phone-generated bearer key. Keep this foreground service on only while you want Internet access.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            if (directAccessSnapshot.keyId == null) {
+                                Text("No API key is active.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            } else {
+                                Text("Active key: ${directAccessSnapshot.keyId}", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                            }
+                            Button(onClick = {
+                                runCatching { directAccessStore.rotateApiKey() }
+                                    .onSuccess { revealedDirectKey = it; directAccessMessage = "" }
+                                    .onFailure { directAccessMessage = it.message ?: "An API key could not be generated." }
+                                directAccessSnapshot = directAccessStore.snapshot()
+                            }) {
+                                Text(if (directAccessSnapshot.keyId == null) "Create API key" else "Rotate API key")
+                            }
+                            if (revealedDirectKey != null) {
+                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Copy this key now. It is shown only once; rotation has already revoked the previous key.", style = MaterialTheme.typography.bodySmall)
+                                        SelectionContainer {
+                                            Text(revealedDirectKey.orEmpty(), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        TextButton(onClick = { revealedDirectKey = null }) { Text("Hide key") }
+                                    }
+                                }
+                            }
+                            if (directAccessSnapshot.keyId != null) {
+                                TextButton(onClick = { confirmRevokeDirectKey = true }) { Text("Revoke API key and stop remote access") }
+                            }
+                            OutlinedTextField(
+                                value = tunnelTokenDraft,
+                                onValueChange = { tunnelTokenDraft = it.trim() },
+                                label = { Text(if (directAccessSnapshot.hasTunnelToken) "Replace Cloudflare tunnel token" else "Cloudflare named tunnel token") },
+                                placeholder = { Text("Paste the tunnel token") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled = tunnelTokenDraft.isNotBlank(), onClick = {
+                                    runCatching { directAccessStore.setTunnelToken(tunnelTokenDraft) }
+                                        .onSuccess {
+                                            tunnelTokenDraft = ""
+                                            DirectApiService.refreshTunnel(this@MainActivity)
+                                            directAccessMessage = "Tunnel token saved in encrypted phone storage."
+                                        }
+                                        .onFailure { directAccessMessage = it.message ?: "The tunnel token could not be saved." }
+                                    directAccessSnapshot = directAccessStore.snapshot()
+                                }) { Text("Save token") }
+                                if (directAccessSnapshot.hasTunnelToken) TextButton(onClick = {
+                                    runCatching { directAccessStore.setTunnelToken("") }
+                                        .onSuccess {
+                                            DirectApiService.refreshTunnel(this@MainActivity)
+                                            directAccessMessage = "Tunnel removed. The API will remain local while enabled."
+                                        }
+                                        .onFailure { directAccessMessage = it.message ?: "The tunnel could not be removed." }
+                                    directAccessSnapshot = directAccessStore.snapshot()
+                                }) { Text("Remove tunnel") }
+                            }
+                            Text(
+                                if (directAccessSnapshot.hasTunnelToken) "A Cloudflare tunnel token is saved. Its published hostname must route to http://127.0.0.1:8787 in Cloudflare."
+                                else "Create a named tunnel in Cloudflare and route its hostname to http://127.0.0.1:8787, then paste its token here. The API also works on loopback without a tunnel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            if (directAccessMessage.isNotBlank()) {
+                                Text(directAccessMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            }
+                        }
+                    }
+
+                    if (directScreenRequest != null || directScreenActive) {
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(if (directScreenActive) "Direct screen sharing is active" else "Remote screen-share request", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (directScreenActive) "Authenticated API clients can receive an owner-approved JPEG screen stream. Android may stop capture when the screen locks or revokes the projection."
+                                    else "A remote API client asked to view the screen. Review the request and approve it in Android’s screen-capture prompt.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                Text(
+                                    "This live stream uses your published route. Check that your Cloudflare plan allows video delivery through Tunnel before approving.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                if (directScreenRequest != null) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { requestDirectScreenShareApproval(directScreenRequest.orEmpty()) }) { Text("Review request") }
+                                        TextButton(onClick = { DirectScreenRuntime.deny(directScreenRequest.orEmpty()) }) { Text("Deny") }
+                                    }
+                                }
+                                if (directScreenActive) TextButton(onClick = { DirectScreenShareService.stop(this@MainActivity) }) { Text("Stop screen sharing") }
+                            }
+                        }
+                    }
+
+                    directSensorRequest?.let { request ->
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (request.type == DirectSensorRuntime.TYPE_CAMERA_PHOTO) "Remote camera-photo request"
+                                    else "Remote microphone request",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    if (request.type == DirectSensorRuntime.TYPE_CAMERA_PHOTO) "The remote client is waiting. Approving opens Android’s camera app; the photo is returned only to an authenticated API client."
+                                    else "The remote client is waiting for a ${request.seconds}-second audio clip. Approving starts recording after any required Android microphone permission.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        if (request.type == DirectSensorRuntime.TYPE_CAMERA_PHOTO) {
+                                            takePhoto(SensorRequest(request.id, "direct", "camera", 0))
+                                        } else {
+                                            val sensorRequest = SensorRequest(request.id, "direct", "microphone", request.seconds)
+                                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                                if (!record(sensorRequest)) DirectSensorRuntime.deny(request.id, "The microphone could not start.")
+                                            } else {
+                                                micRequest = sensorRequest
+                                                microphone.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        }
+                                    }) { Text("Review and approve") }
+                                    TextButton(onClick = { DirectSensorRuntime.deny(request.id) }) { Text("Deny") }
+                                }
+                            }
+                        }
+                    }
+
+                    if (confirmRevokeDirectKey) AlertDialog(
+                        onDismissRequest = { confirmRevokeDirectKey = false },
+                        title = { Text("Revoke this API key?") },
+                        text = { Text("All clients and webhook management requests using this key will stop working immediately. The Cloudflare token remains saved.") },
+                        confirmButton = { TextButton(onClick = {
+                            runCatching {
+                                DirectApiService.setEnabled(this@MainActivity, false)
+                                directAccessStore.revokeApiKey()
+                            }.onSuccess {
+                                revealedDirectKey = null
+                                directAccessMessage = "API key revoked."
+                            }.onFailure { directAccessMessage = it.message ?: "The API key could not be revoked." }
+                            directAccessSnapshot = directAccessStore.snapshot()
+                            confirmRevokeDirectKey = false
+                        }) { Text("Revoke") } },
+                        dismissButton = { TextButton(onClick = { confirmRevokeDirectKey = false }) { Text("Cancel") } },
+                    )
 
                     if (pairing == null) {
                         ElevatedCard(

@@ -66,7 +66,12 @@
             android:name=".ControlSessionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".DirectApiService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+        <service android:name=".DirectScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service android:name=".CameraShareService" android:exported="false" android:foregroundServiceType="camera" />
         <service android:name=".MicrophoneShareService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".BackgroundMonitorBootReceiver" android:enabled="true" android:exported="false">

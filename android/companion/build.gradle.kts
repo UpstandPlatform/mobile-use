@@ -38,5 +38,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.ktor:ktor-server-core:3.6.2")
+    implementation("io.ktor:ktor-server-cio:3.6.2")
+    implementation("io.ktor:ktor-server-websockets:3.6.2")
     testImplementation("junit:junit:4.13.2")
 }

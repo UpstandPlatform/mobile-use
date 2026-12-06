@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -32,6 +33,8 @@ internal object PhoneControlCapabilities {
 }
 
 internal class DeviceAccessibilityService : AccessibilityService() {
+    private var lastDirectEventAt = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         serviceInfo = serviceInfo.apply {
@@ -46,7 +49,17 @@ internal class DeviceAccessibilityService : AccessibilityService() {
         connected = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || DirectApiRuntime.state.value == "off") return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDirectEventAt < 500) return
+        lastDirectEventAt = now
+        DirectEventBus.publish(
+            "device.ui_event",
+            JSONObject().put("package_id", event.packageName?.toString().orEmpty().take(256))
+                .put("event_type", event.eventType),
+        )
+    }
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
